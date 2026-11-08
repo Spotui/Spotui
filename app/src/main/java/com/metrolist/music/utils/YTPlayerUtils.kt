@@ -52,11 +52,11 @@ object YTPlayerUtils {
     private val MAIN_CLIENT: YouTubeClient = ANDROID_MUSIC
 
     private val STREAM_FALLBACK_CLIENTS: Array<YouTubeClient> = arrayOf(
-        TVHTML5,
         ANDROID_VR_1_65_10,
         ANDROID_VR_1_43_32,
         IOS,
         IOS_RECENT,
+        TVHTML5,
         MOBILE,
     )
     data class PlaybackData(

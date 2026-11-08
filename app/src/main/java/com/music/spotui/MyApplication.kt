@@ -40,6 +40,7 @@ class MyApplication : Application(){
         }
         // Required by the ported YouTube streaming flow (cipher/PoToken WebViews).
         CipherDeobfuscator.initialize(this)
+        com.music.spotui.network.NetworkMonitor.initialize(this)
 
         // Locale + visitorData must be set or the player can't mint a PoToken,
         // and googlevideo rejects the stream URL with HTTP 403 (tracks stuck at 0:00).

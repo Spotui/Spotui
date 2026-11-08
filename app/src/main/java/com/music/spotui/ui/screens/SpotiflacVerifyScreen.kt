@@ -87,13 +87,18 @@ fun SpotiflacVerifyScreen(navController: NavController, next: String = "") {
     }
 
     fun finish(grant: String) = scope.launch {
+        val base = LosslessRegistry.communityVerifyUrl()
+        if (base == null) {
+            leave()
+            return@launch
+        }
         message = "Creating secure session…"
         val ok = withContext(Dispatchers.IO) {
             runCatching {
                 val body = JSONObject()
                     .put("grant", grant).put("install_id", installId)
                     .put("app_version", APP_VERSION).put("platform", PLATFORM)
-                val o = JSONObject(post("${LosslessRegistry.communityVerifyUrl()}/session/exchange", body.toString()))
+                val o = JSONObject(post("$base/session/exchange", body.toString()))
                 val id = o.optString("session_id")
                 val secret = o.optString("session_secret")
                 require(id.isNotBlank() && secret.isNotBlank())
@@ -111,15 +116,19 @@ fun SpotiflacVerifyScreen(navController: NavController, next: String = "") {
 
     LaunchedEffect(attempt) {
         message = "Loading verification…"
+        val base = LosslessRegistry.communityVerifyUrl()
+        if (base == null) {
+            message = "SpotiFLAC gated verification servers are currently offline.\nSpotui streams lossless FLAC directly through community backends.\n\nTap 'Skip & Use Direct Sources' below to continue."
+            return@LaunchedEffect
+        }
         val challenge = withContext(Dispatchers.IO) {
             runCatching {
-                val base = LosslessRegistry.communityVerifyUrl()
                 val url = "$base/bootstrap?install_id=$installId&app_version=$APP_VERSION&platform=$PLATFORM"
                 JSONObject(get(url)).optString("challenge_url").takeIf { it.startsWith("https://") }
             }.getOrNull()
         }
         if (challenge == null) {
-            message = "Could not start verification. Tap Retry or Skip for now."
+            message = "Could not start verification (server unavailable).\nTap 'Skip & Use Direct Sources' to stream lossless directly."
             return@LaunchedEffect
         }
         message = ""
@@ -176,7 +185,7 @@ fun SpotiflacVerifyScreen(navController: NavController, next: String = "") {
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             TextButton(onClick = { attempt++ }) { Text("Retry", color = Color.White) }
-            TextButton(onClick = leave) { Text("Skip for now", color = Color.White) }
+            TextButton(onClick = leave) { Text("Skip & Use Direct Sources", color = Color(0xFF00C7B7)) }
         }
 
         Box(

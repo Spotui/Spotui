@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,6 +66,8 @@ import com.music.spotui.data.entity.HomeFeedModel
 import com.music.spotui.data.entity.HomeItem
 import com.music.spotui.data.entity.HomeSection
 import com.music.spotui.ui.components.Loader
+import com.music.spotui.ui.components.SpotifyProfileDrawer
+import com.music.spotui.data.api.Api
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.navigation.albumRoute
 import com.music.spotui.ui.navigation.artistRoute
@@ -152,24 +155,35 @@ fun HomeFeedContent(navController: NavController, feed: HomeFeedModel) {
     val sections = feed.sections
     val gridSection = sections.firstOrNull()?.takeIf { it.title.isBlank() }
     val carousels = if (gridSection != null) sections.drop(1) else sections
+    var showProfileDrawer by remember { mutableStateOf(false) }
 
-    LazyColumn(
-        contentPadding = PaddingValues(bottom = 130.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(AppBackground.toArgb()))
-    ) {
-        item {
-            HomeHeaderRow(navController)
-        }
-        gridSection?.let { section ->
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            contentPadding = PaddingValues(bottom = 130.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(AppBackground.toArgb()))
+        ) {
             item {
-                HomeShortcutGrid(navController, section.items.take(8))
+                HomeHeaderRow(navController, onAvatarClick = { showProfileDrawer = true })
+            }
+            gridSection?.let { section ->
+                item {
+                    HomeShortcutGrid(navController, section.items.take(8))
+                }
+            }
+            items(carousels.size) { i ->
+                HomeFeedSection(navController, carousels[i])
             }
         }
-        items(carousels.size) { i ->
-            HomeFeedSection(navController, carousels[i])
-        }
+
+        val accountModel = Api.HomeCache.account ?: com.music.spotui.data.entity.AccountModel()
+        SpotifyProfileDrawer(
+            account = accountModel,
+            visible = showProfileDrawer,
+            navController = navController,
+            onDismiss = { showProfileDrawer = false },
+        )
     }
 }
 
@@ -177,7 +191,7 @@ fun HomeFeedContent(navController: NavController, feed: HomeFeedModel) {
  *  official app's profile drawer), then the filter pills — one single row. */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-private fun HomeHeaderRow(navController: NavController) {
+private fun HomeHeaderRow(navController: NavController, onAvatarClick: () -> Unit = {}) {
     val context = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.runtime.LaunchedEffect(Unit) {
         com.music.spotui.data.api.ProfileCache.ensure(context)
@@ -201,7 +215,7 @@ private fun HomeHeaderRow(navController: NavController) {
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                ) { navController.navigate(Routes.Settings.route) },
+                ) { onAvatarClick() },
         ) {
             if (avatarUrl != null) {
                 GlideImage(

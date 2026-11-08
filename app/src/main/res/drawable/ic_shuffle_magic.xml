@@ -1,0 +1,55 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <!-- Top line -->
+  <path
+      android:strokeWidth="1.5"
+      android:pathData="M11,9C10.5881,8.4246 10.0615,7.9481 9.4561,7.6029C8.8507,7.2578 8.1808,7.0521 7.492,7H3"
+      android:strokeLineJoin="round"
+      android:fillColor="#00000000"
+      android:strokeColor="#ffffff"
+      android:strokeLineCap="round"/>
+  <!-- Cross line -->
+  <path
+      android:strokeWidth="1.5"
+      android:pathData="M21,7H16.8C13.8,7 12,12 12,12C12,12 10.2,17 7.2,17H3"
+      android:strokeLineJoin="round"
+      android:fillColor="#00000000"
+      android:strokeColor="#ffffff"
+      android:strokeLineCap="round"/>
+  <!-- Bottom line -->
+  <path
+      android:strokeWidth="1.5"
+      android:pathData="M13,15C13.412,15.5761 13.9387,16.053 14.5441,16.3981C15.1495,16.7433 15.8194,16.9486 16.508,17H21"
+      android:strokeLineJoin="round"
+      android:fillColor="#00000000"
+      android:strokeColor="#ffffff"
+      android:strokeLineCap="round"/>
+  <!-- Arrow top -->
+  <path
+      android:strokeWidth="1.5"
+      android:pathData="M18,4L21,7L18,10"
+      android:strokeLineJoin="round"
+      android:fillColor="#00000000"
+      android:strokeColor="#ffffff"
+      android:strokeLineCap="round"/>
+  <!-- Arrow bottom -->
+  <path
+      android:strokeWidth="1.5"
+      android:pathData="M18,14L21,17L18,20"
+      android:strokeLineJoin="round"
+      android:fillColor="#00000000"
+      android:strokeColor="#ffffff"
+      android:strokeLineCap="round"/>
+  <!-- Magic sparkle top-center -->
+  <path
+      android:pathData="M12,2 L12.6,3.6 L14.2,4.2 L12.6,4.8 L12,6.4 L11.4,4.8 L9.8,4.2 L11.4,3.6 Z"
+      android:fillColor="#1ED760"/>
+  <!-- Small side sparkle -->
+  <path
+      android:pathData="M6,2.5 L6.4,3.5 L7.4,3.9 L6.4,4.3 L6,5.3 L5.6,4.3 L4.6,3.9 L5.6,3.5 Z"
+      android:fillColor="#1ED760"/>
+</vector>
+

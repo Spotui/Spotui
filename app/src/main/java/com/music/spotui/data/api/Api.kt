@@ -44,6 +44,8 @@ class Api @Inject constructor(
      * in the background so the list stays fresh without blocking the UI.
      */
     companion object HomeCache {
+        var account: com.music.spotui.data.entity.AccountModel? = null
+
         /** Sentinel id for the special pinned "Liked Songs" library entry. */
         const val LIKED_SONGS_ID = "liked-songs"
         /** Sentinel id for the special pinned "Downloaded" library entry. */
@@ -588,7 +590,7 @@ class Api @Inject constructor(
             coverUri = "https://misc.scdn.co/liked-songs/liked-songs-640.png",
             isPlaylist = true,
         )
-        val merged = listOf(liked, DOWNLOADED_ENTRY) + playlists + albums
+        val merged = listOf(liked) + playlists + albums
         HomeCache.library = merged
         emit(Response.Success(merged))
     }
@@ -639,12 +641,14 @@ class Api @Inject constructor(
         }
         Spotify.me().fold(
             onSuccess = { u ->
-                emit(Response.Success(com.music.spotui.data.entity.AccountModel(
+                val acc = com.music.spotui.data.entity.AccountModel(
                     name = u.displayName ?: u.id,
                     email = u.email ?: "",
                     imageUrl = u.images.firstOrNull()?.url ?: "",
                     plan = u.product?.replaceFirstChar { it.uppercase() } ?: "",
-                )))
+                )
+                HomeCache.account = acc
+                emit(Response.Success(acc))
             },
             onFailure = { Log.e("Api", "getAccount failed", it); emit(Response.Error(it.message ?: "error")) },
         )

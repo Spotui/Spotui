@@ -1,4 +1,6 @@
 package com.music.spotui.ui.screens
+import com.music.spotui.ui.theme.SpotifyGreen
+import com.music.spotui.ui.components.ExplicitBadge
 
 import android.content.Context
 import android.content.Intent
@@ -94,6 +96,8 @@ import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
 import com.music.spotui.R
 import com.music.spotui.data.api.Response
+import com.music.spotui.data.entity.RepeatMode
+import com.music.spotui.data.entity.ShuffleMode
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.data.preferences.addLikedSongId
 import com.music.spotui.data.preferences.alternativeStreamKey
@@ -408,6 +412,7 @@ fun PlayerScreen(navController: NavController) {
                     songTitle, songSinger, songId, context, isLiked,
                     source = SongPlayer.currentSource,
                     quality = SongPlayer.currentQuality,
+                    isExplicit = queueSongs.firstOrNull { it.id == songId }?.explicit ?: false,
                     onArtistClick = {
                         val track = queueSongs.firstOrNull { it.id == songId }
                         playerViewModel.goToArtist(track?.spotifyTrackId.orEmpty(), songSinger) { route ->
@@ -568,19 +573,20 @@ fun PlayerTopBar(
         // Spotify shows the source context here (album/playlist), not a generic label.
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = "PLAYING FROM",
+                text = "PLAYING FROM PLAYLIST",
                 color = Color(0xFFB3B3B3),
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 10.sp,
+                letterSpacing = 1.2.sp,
+                fontWeight = FontWeight.SemiBold,
             )
             Text(
                 text = contextName.ifBlank { "Now Playing" },
                 color = Color.White,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 200.dp),
+                modifier = Modifier.widthIn(max = 240.dp),
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -608,6 +614,7 @@ fun PlayerInfo(
     isLiked: MutableState<Boolean>,
     source: String = "",
     quality: String = "",
+    isExplicit: Boolean = false,
     onArtistClick: (() -> Unit)? = null,
     spotifyTrackId: String = "",
     onShowSavedIn: (() -> Unit)? = null,
@@ -661,25 +668,46 @@ fun PlayerInfo(
                     maxLines = 1,
                     softWrap = false,
                 )
-                Text(
-                    text = songSinger,
-                    color = Color.Gray,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = if (onArtistClick != null) Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { onArtistClick() } else Modifier,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
+                    ExplicitBadge(isExplicit)
+                    Text(
+                        text = songSinger,
+                        color = Color(0xFFB3B3B3),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = if (onArtistClick != null) Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onArtistClick() } else Modifier,
+                    )
+                }
                 if (source.isNotBlank()) {
                     // One rule app-wide: green = lossless (as on the FLAC badges in Local
                     // files), grey = everything else, whatever the source. Source-based
                     // colours made a downloaded or local FLAC show up red.
                     val lossless = source.startsWith("Lossless") || listOf("FLAC", "WAV", "ALAC", "AIFF", "APE")
                         .any { quality.uppercase().contains(it) }
-                    val badgeColor = if (lossless || source == "Spotify") Color(0xFF1ED760) else Color(0xFF9C9C9C)
+                    val badgeColor = when {
+                        source == "Spotify" || lossless -> Color(0xFF1ED760) // Spotify Green
+                        source == "Deezer" -> Color(0xFFA238FF) // Deezer Purple
+                        source == "YouTube" -> Color(0xFFFF5555) // YouTube Red/Coral
+                        else -> Color(0xFF9C9C9C)
+                    }
+                    val sourceLabel = when {
+                        source == "YouTube" -> "Streamed (YouTube)"
+                        source == "Deezer" -> "Streamed (Deezer)"
+                        source == "Spotify" -> "Official Spotify"
+                        source.startsWith("Lossless") -> source
+                        source == "Downloaded" -> "Downloaded"
+                        source == "Local file" -> "Local file"
+                        source.isNotBlank() -> "Streamed ($source)"
+                        else -> "Streamed"
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(top = 3.dp),
@@ -691,11 +719,7 @@ fun PlayerInfo(
                                 .background(badgeColor)
                         )
                         Text(
-                            // Don't advertise the fallback engine — just "Streamed".
-                            // Append the stream quality (codec/bitrate or FLAC depth)
-                            // so the user can see what they're actually hearing.
-                            text = (if (source == "YouTube") "Streamed" else source) +
-                                (if (quality.isNotBlank()) " • $quality" else ""),
+                            text = sourceLabel + (if (quality.isNotBlank()) " • $quality" else ""),
                             color = badgeColor,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -818,9 +842,8 @@ fun PlayerFull(
     repeat: Boolean,
     queueSongs: List<SongsModel>
 ) {
-
-
-
+    val repeatMode = playerViewModel.repeatMode.value
+    val shuffleMode = playerViewModel.shuffleMode.value
 
     Row(verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -828,50 +851,55 @@ fun PlayerFull(
             .fillMaxWidth()
             .padding(20.dp)
     ) {
-        Icon(
-            modifier = Modifier
-                .size(25.dp)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {
-                    if (shuffle) {
-                        playerViewModel.updateShuffleState(false)
-                    } else {
-                        playerViewModel.updateShuffleState(true)
-                    }
-
-                }
-            ,
-            tint = if (shuffle){
-                Color(AppPalette.toArgb())
+        val isShuffleActive = shuffleMode != ShuffleMode.OFF
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                playerViewModel.cycleShuffleMode()
             }
-            else{
-                Color.White
-            },
-            painter = painterResource(id = R.drawable.ic_player_shuffle),
-            contentDescription = "")
+        ) {
+            Icon(
+                modifier = Modifier.size(24.dp),
+                tint = if (isShuffleActive) SpotifyGreen else Color(0xFFB3B3B3),
+                painter = painterResource(
+                    id = if (shuffleMode == ShuffleMode.SMART) R.drawable.ic_shuffle_magic else R.drawable.ic_player_shuffle
+                ),
+                contentDescription = if (shuffleMode == ShuffleMode.SMART) "Smart Shuffle" else "Shuffle"
+            )
+            if (isShuffleActive) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .size(3.5.dp)
+                        .clip(CircleShape)
+                        .background(SpotifyGreen)
+                )
+            } else {
+                Spacer(modifier = Modifier.height(7.5.dp))
+            }
+        }
+
         Icon(
             modifier = Modifier
-                .size(35.dp)
+                .size(30.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
                 ) {
-                    // The queue itself is already in shuffled order when shuffle
-                    // is on (reordered once at toggle) — never re-shuffle per tap.
                     playerViewModel.playPreviousSong(queueSongs, context)
                     isLiked.value =
                         isSongLiked(context, playerViewModel.currentSongId.value.toString())
-                }
-            ,
+                },
             tint = Color.White,
             painter = painterResource(id = R.drawable.ic_player_back),
-            contentDescription = "")
+            contentDescription = "Previous"
+        )
+
         androidx.compose.foundation.layout.Box(
             modifier = Modifier
-                // requiredSize forces an exact 64×64 square even if the parent Column
-                // constrains height — .size() alone let it get squished into an ellipse.
                 .requiredSize(64.dp)
                 .clip(CircleShape)
                 .background(Color.White)
@@ -899,64 +927,70 @@ fun PlayerFull(
                             playerViewModel.currentSongAlbum.value
                         )
                     }
-                }
-            ,
+                },
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                modifier = Modifier
-                    .size(30.dp)
-
-                ,
+                modifier = Modifier.size(30.dp),
                 tint = Color.Black,
                 painter = if (songPlayingState)
                     painterResource(id = R.drawable.ic_playing)
                 else
-                    painterResource(id = R.drawable.play_svgrepo_com)
-                ,
-                contentDescription = "")
+                    painterResource(id = R.drawable.play_svgrepo_com),
+                contentDescription = if (songPlayingState) "Pause" else "Play"
+            )
         }
 
         Icon(
             modifier = Modifier
-                .size(35.dp)
+                .size(30.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
                 ) {
-
                     playerViewModel.playNextSongs(queueSongs, context)
                     isLiked.value =
                         isSongLiked(context, playerViewModel.currentSongId.value.toString())
-                }
-            ,
+                },
             tint = Color.White,
             painter = painterResource(id = R.drawable.ic_player_skip),
-            contentDescription = "")
-        Icon(
-            modifier = Modifier
-                .size(20.dp)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {
-                    if (repeat) {
-                        playerViewModel.updateRepeatState(false)
-                    } else {
-                        playerViewModel.updateRepeatState(true)
-                    }
+            contentDescription = "Next"
+        )
 
-
-                }
-            ,
-            tint = if (repeat){
-                Color(AppPalette.toArgb())
+        val isRepeatActive = repeatMode != RepeatMode.OFF
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                playerViewModel.cycleRepeatMode()
             }
-            else{
-                Color.White
-            },
-            painter = painterResource(id = R.drawable.ic_repeat),
-            contentDescription = "")
+        ) {
+            Icon(
+                modifier = Modifier.size(24.dp),
+                tint = if (isRepeatActive) SpotifyGreen else Color(0xFFB3B3B3),
+                painter = painterResource(
+                    id = if (repeatMode == RepeatMode.ONE) R.drawable.ic_repeat_one else R.drawable.ic_repeat
+                ),
+                contentDescription = when (repeatMode) {
+                    RepeatMode.ONE -> "Repeat One"
+                    RepeatMode.ALL -> "Repeat All"
+                    RepeatMode.OFF -> "Repeat Off"
+                }
+            )
+            if (isRepeatActive) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .size(3.5.dp)
+                        .clip(CircleShape)
+                        .background(SpotifyGreen)
+                )
+            } else {
+                Spacer(modifier = Modifier.height(7.5.dp))
+            }
+        }
     }
 }
 

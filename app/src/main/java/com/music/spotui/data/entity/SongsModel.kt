@@ -15,7 +15,9 @@ data class SongsModel(
     val explicit : Boolean = false,
     // Track length in ms (from Spotify). Used to disambiguate the YouTube match:
     // a same-title-different-artist song almost always has a different duration.
-    val durationMs : Int = 0
+    val durationMs : Int = 0,
+    // Whether this track was injected as a recommendation by Spotify Smart Shuffle.
+    val isSmartRecommendation : Boolean = false
 ){
     constructor() : this(-1 ,"" ,"" ,"" ,"" ,"", "")
 }
