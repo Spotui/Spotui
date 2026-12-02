@@ -2052,7 +2052,14 @@ object Spotify {
     /** The looping Canvas video URL for a track, or null when it has none. */
     suspend fun canvasUrl(trackId: String): String? {
         val token = accessToken ?: return null
-        return SpotifyCanvas.canvasUrl(trackId, token)
+        if (trackId.isBlank()) return null
+        // The web player's current source; canvaz-cache answers empty for many tracks now.
+        val viaGql = runCatching {
+            graphqlPost("canvas", buildJsonObject { put("trackUri", "spotify:track:$trackId") })
+                .let { it["data"]?.jsonObject?.get("trackUnion")?.jsonObject?.get("canvas") as? JsonObject }
+                ?.get("url")?.jsonPrimitive?.contentOrNull
+        }.onFailure { log("W", "canvas($trackId) GQL failed: ${it.message}") }.getOrNull()
+        return viaGql?.takeIf { it.isNotBlank() } ?: SpotifyCanvas.canvasUrl(trackId, token)
     }
 }
 
