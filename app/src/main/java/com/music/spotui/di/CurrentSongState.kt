@@ -40,6 +40,11 @@ class CurrentSongState @Inject constructor() {
         // id, so a track listed twice (e.g. in a playlist) is queued once.
         val songs = queue.distinctBy { it.id }
         _queue.value = songs
+        registerForPlayback(songs)
+    }
+
+    /** Give the stream resolvers each track's metadata, keyed by its play query. */
+    fun registerForPlayback(songs: List<SongsModel>) {
         // Seed the lossless resolver: map each track's play query → its Spotify id so
         // SongPlayer can resolve a FLAC stream from a play site that only has the query.
         SongPlayer.registerLossless(songs.map { it.url to it.spotifyTrackId })

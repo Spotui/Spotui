@@ -18,6 +18,7 @@ import javax.inject.Inject
 class LikedSongsViewModel @Inject constructor(
     private val repository: AppRepository,
     private val currentSongState: CurrentSongState,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
 ) : ViewModel() {
 
     private val _songs = MutableStateFlow<Response<List<SongsModel>>>(Response.Loading())
@@ -43,7 +44,14 @@ class LikedSongsViewModel @Inject constructor(
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            repository.provideLikedSongs().collect { _songs.value = it }
+            repository.provideLikedSongs().collect {
+                _songs.value = it
+                // Match liked songs on YouTube ahead so they start faster.
+                if (it is Response.Success && it.data.isNotEmpty()) {
+                    currentSongState.registerForPlayback(it.data)
+                    com.music.spotui.di.SongPlayer.warmMatches(it.data.map { s -> s.url }, appContext)
+                }
+            }
         }
     }
 

@@ -1195,6 +1195,48 @@ object SongPlayer {
         return ordered.map { it.id }.distinct()
     }
 
+    // ── Saved YouTube matches ──
+    // Which video a track resolved to never changes (stream URLs expire in hours), so
+    // it is kept across launches. Liked songs are matched ahead in the background.
+    private const val MATCH_PREF = "yt_matches"
+    private const val WARM_LIMIT = 40
+    @Volatile private var warmJob: kotlinx.coroutines.Job? = null
+
+    private fun savedMatch(ctx: Context, query: String): String? =
+        ctx.getSharedPreferences(MATCH_PREF, Context.MODE_PRIVATE).getString(query, null)
+
+    private fun rememberMatch(ctx: Context, query: String, videoId: String) {
+        val prefs = ctx.getSharedPreferences(MATCH_PREF, Context.MODE_PRIVATE)
+        if (prefs.getString(query, null) != videoId) prefs.edit().putString(query, videoId).apply()
+    }
+
+    /**
+     * Find YouTube matches for [queries] (liked songs) not matched yet, so tapping one
+     * goes straight to its stream. Wi-Fi only, at most [WARM_LIMIT] per launch, spaced
+     * out so the searches don't trip YouTube's bot check. Needs the songs registered
+     * (CurrentSongState.registerForPlayback) for accurate scoring.
+     */
+    fun warmMatches(queries: List<String>, context: Context) {
+        val app = context.applicationContext
+        if (warmJob?.isActive == true || !youtubeEnabled || webPlaybackActive()) return
+        // Deezer streams these itself; YouTube is only its fallback.
+        if (deezerEnabled && com.music.spotui.data.preferences.isDeezerEnabled(app)) return
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        warmJob = scope.launch {
+            var done = 0
+            for (q in queries) {
+                if (done >= WARM_LIMIT || !isActive) break
+                if (q.isBlank() || savedMatch(app, q) != null) continue
+                if (cm.isActiveNetworkMetered) break
+                runCatching { resolveVideoCandidates(q).firstOrNull() }.getOrNull()
+                    ?.let { rememberMatch(app, q, it) }
+                done++
+                kotlinx.coroutines.delay(2_000)
+            }
+            if (done > 0) Log.d(TAG, "matched $done liked songs ahead")
+        }
+    }
+
     /**
      * Resolves a playable YouTube stream for [query], falling back through up to
      * 3 ranked video candidates when one has no obtainable stream.
@@ -1229,12 +1271,14 @@ object SongPlayer {
                         connectivityManager = connectivityManager,
                     )
                 } ?: Result.failure(java.io.IOException("timed out"))).fold(
-                    onSuccess = { return it },
+                    onSuccess = { rememberMatch(appContext, query, videoId); return it },
                     onFailure = { Log.w(TAG, "stream failed for $videoId (${it.message}) — trying next candidate for: ${searchTextForPlayback(query)}") },
                 )
             }
             return null
         }
+        // The video that played last time: skips the search and Spotify metadata lookup.
+        savedMatch(appContext, query)?.let { id -> tryIds(listOf(id))?.let { return it } }
         tryIds(resolveVideoCandidates(query).take(3))?.let { return it }
         if (!com.music.spotui.data.preferences.isVideoFallbackEnabled(appContext)) {
             Log.w(TAG, "song candidates exhausted and video fallback disabled for: ${searchTextForPlayback(query)}")
@@ -1500,6 +1544,8 @@ object SongPlayer {
     // swept on an S-curve — like a real DJ mixer. When the blend finishes the secondary player
     // is promoted to primary and the media session is re-bound to it via [onPlayerSwapped].
     private const val CF_LPF_START_HZ = 20000f
+    // Head start for resolving and buffering the next track before its crossfade.
+    private const val CROSSFADE_LEAD_MS = 10_000L
     private const val CF_LPF_END_HZ = 200f
     private const val CF_HPF_START_HZ = 2000f
     private const val CF_HPF_END_HZ = 20f
@@ -1580,7 +1626,7 @@ object SongPlayer {
                 val dur = withContext(Dispatchers.Main) { p.duration }
                 val pos = withContext(Dispatchers.Main) { p.currentPosition }
                 if (dur <= 0 || pos < 0) continue
-                if (pos >= dur - crossfadeMs) {
+                if (pos >= dur - crossfadeMs - CROSSFADE_LEAD_MS) {
                     triggerCrossfade(ctx, crossfadeMs)
                 }
             }
@@ -1643,8 +1689,42 @@ object SongPlayer {
         isCrossfading = true
         scope.launch {
             try {
-                val nextUrl = resolveStreamUrl(nextSong.url, ctx, forPlayback = true) ?: run {
-                    isCrossfading = false; return@launch
+                // Not forPlayback: the badge would switch while the old track still plays.
+                val nextUrl = resolveStreamUrl(nextSong.url, ctx) ?: run {
+                    abandonCrossfade(); return@launch
+                }
+                // Buffer the next track silently, then start the blend at the usual point.
+                // Deezer is resolved and decrypted only now (never prefetched), so fading
+                // in straight after prepare() faded the old track out over silence.
+                val sp = withContext(Dispatchers.Main) {
+                    val (sp, sf) = createPlayerWithFilter(ctx, handleAudioFocus = false)
+                    secondaryPlayer = sp
+                    secondaryPlayerFilter = sf
+                    sp.setMediaItem(buildMediaItem(
+                        nextUrl, streamMimeType(nextUrl, sourceCache[nextSong.url].orEmpty()),
+                        nextSong.url, nextSong.title, nextSong.singer, nextSong.coverUri,
+                    ))
+                    sp.volume = 0f
+                    sp.prepare()
+                    sp
+                }
+                val readyBy = System.currentTimeMillis() + CROSSFADE_LEAD_MS + configuredMs
+                while (true) {
+                    val (spState, left) = withContext(Dispatchers.Main) {
+                        if (secondaryPlayer !== sp) return@withContext null // cancelled (skip, tap)
+                        val p = player
+                        sp.playbackState to when {
+                            p == null || p.playbackState == Player.STATE_ENDED -> -1L
+                            p.duration > 0 -> p.duration - p.currentPosition
+                            else -> 0L
+                        }
+                    } ?: return@launch
+                    if (spState == Player.STATE_READY && left <= configuredMs) break
+                    if (spState == Player.STATE_IDLE || left < 0 || System.currentTimeMillis() > readyBy) {
+                        Log.w(TAG, "crossfade: next track not ready in time, playing it normally")
+                        abandonCrossfade(); return@launch
+                    }
+                    kotlinx.coroutines.delay(100)
                 }
                 // Effective duration: never longer than the real time left on the outgoing track.
                 val remaining = withContext(Dispatchers.Main) {
@@ -1661,21 +1741,20 @@ object SongPlayer {
                 pendingNextSongIdx = cur + 1
                 // Pre-load metadata so buildMediaItem() tags the secondary player correctly.
                 setNowPlayingMeta(nextSong.title, nextSong.singer, nextSong.coverUri)
-                withContext(Dispatchers.Main) {
-                    val (sp, sf) = createPlayerWithFilter(ctx, handleAudioFocus = false)
-                    secondaryPlayer = sp
-                    secondaryPlayerFilter = sf
-                    sp.setMediaItem(buildMediaItem(nextUrl, streamMimeType(nextUrl)))
-                    sp.prepare()
-                    sp.volume = 0f
-                    sp.playWhenReady = true
-                }
+                withContext(Dispatchers.Main) { sp.playWhenReady = true }
                 performCrossfade(effectiveMs, djMode)
             } catch (e: Exception) {
                 Log.e(TAG, "crossfade failed", e)
                 cancelCrossfade()
             }
         }
+    }
+
+    /** Drop a pending crossfade; if the old track ended meanwhile (its ENDED is
+     *  ignored while crossfading), advance the queue the normal way. */
+    private suspend fun abandonCrossfade() = withContext(Dispatchers.Main) {
+        cancelCrossfade()
+        if (player?.playbackState == Player.STATE_ENDED) onTrackEnded?.invoke()
     }
 
     private suspend fun performCrossfade(effectiveMs: Int, djMode: Boolean) {
@@ -1741,6 +1820,8 @@ object SongPlayer {
             // (cover art, canvas, title) and update the playback identity for error recovery.
             pendingNextSong?.let { next ->
                 currentRequest = next.url
+                sourceCache[next.url]?.let { currentSource = it }
+                currentQuality = qualityCache[next.url].orEmpty()
                 boundState?.updateSongState(
                     next.coverUri, next.title, next.singer, true,
                     next.id, pendingNextSongIdx, next.album,
