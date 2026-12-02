@@ -21,18 +21,22 @@ object SoulseekSource {
         File(File(context.cacheDir, "slsk"), "$cacheKey.flac").takeIf { it.length() > 0 }
 
     /** Cached or freshly fetched FLAC for the track, or null. Blocking: IO only. */
-    fun flac(context: Context, cacheKey: String, title: String, artist: String, durationSec: Int): File? {
+    fun flac(
+        context: Context, cacheKey: String, title: String, artist: String, durationSec: Int,
+        // Checked between steps: a skipped song stops fetching and frees the client.
+        wanted: () -> Boolean = { true },
+    ): File? {
         val dir = File(context.cacheDir, "slsk").apply { mkdirs() }
         val file = File(dir, "$cacheKey.flac")
         if (file.length() > 0) return file.also { it.setLastModified(System.currentTimeMillis()) }
-        if (!login(context)) return null
+        if (!wanted() || !login(context)) return null
         fun clean(s: String) = s.replace(Regex("""[^\p{L}\p{Nd}\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
         val artistWords = clean(artist.substringBefore(","))
         val query = "$artistWords ${clean(baseTitle(title))}"
         // Peers answer by connecting to us; from behind NAT that takes a while.
         var results = SoulseekClient.search(query, windowMs = 10_000)
         var candidates = ranked(results, title, artist, durationSec)
-        if (candidates.isEmpty()) {
+        if (candidates.isEmpty() && wanted()) {
             // The server bans phrases (e.g. "Kendrick Lamar": 0 results) and peers ignore
             // searches containing them. "*endrick *amar" matches the same files.
             val wildQuery = "${wildcardWords(artistWords)} ${clean(baseTitle(title))}"
@@ -51,8 +55,10 @@ object SoulseekSource {
         val deadline = System.currentTimeMillis() + 150_000
         for (c in candidates.distinctBy { it.username }.take(4)) {
             val left = deadline - System.currentTimeMillis()
-            if (left < 10_000) break
-            val fetched = SoulseekClient.download(c, part, timeoutMs = minOf(90_000, left))
+            if (left < 10_000 || !wanted()) break
+            // Playback and a download can want the same song: the other one may have it now.
+            if (file.length() > 0) return file
+            val fetched = SoulseekClient.download(c, part, timeoutMs = minOf(90_000, left), cancelled = { !wanted() })
             when {
                 !fetched -> Log.d(TAG, "fetch from ${c.username} failed: ${SoulseekClient.lastError ?: "timed out"}")
                 !isRightTrack(part, durationSec) -> Log.d(TAG, "${c.username}: not the expected FLAC, skipped")

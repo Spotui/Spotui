@@ -347,14 +347,33 @@ object SongPlayer {
         trackIdRegistry[song] ?: spotifyTrackIdForPlayback(song) ?: song.hashCode().toUInt().toString()
 
     /**
+     * Fetch the playing [song]'s FLAC in the background and switch to it seamlessly.
+     * Called however a track starts (tap, gapless advance, crossfade); without that,
+     * auto-advanced tracks were never upgraded. Then looks ahead to the next track.
+     */
+    private fun upgradeToFlac(song: String, ctx: Context) {
+        val wanted = losslessStreaming && soulseekOn(ctx) &&
+            com.music.spotui.data.preferences.currentStreamingQuality(ctx).lossless &&
+            !isLosslessSource(song) && !song.startsWith("content://") && !song.startsWith("file://") &&
+            com.music.spotui.data.preferences.downloadedPathForQuery(ctx, song) == null &&
+            alternativeStreamForPlayback(song, ctx) == null
+        if (!wanted) { soulseekLookahead(ctx); return }
+        scope.launch {
+            val better = soulseekFetch(song, ctx)
+            soulseekLookahead(ctx)
+            if (better != null && currentRequest == song) swapToLossless(song, better)
+        }
+    }
+
+    /**
      * Fetch [song] as FLAC from Soulseek (a minute or more; blocking) and remember it
      * as the song's stream. Null when no peer has a matching file.
      */
-    private fun soulseekFetch(song: String, ctx: Context): String? {
+    private fun soulseekFetch(song: String, ctx: Context, wanted: () -> Boolean = { currentRequest == song }): String? {
         val info = losslessTrackInfo(song)
         if (info.title.isBlank() || info.artist.isBlank()) return null
         val file = runCatching {
-            com.music.spotui.soulseek.SoulseekSource.flac(ctx, soulseekKey(song), info.title, info.artist, info.durationSec)
+            com.music.spotui.soulseek.SoulseekSource.flac(ctx, soulseekKey(song), info.title, info.artist, info.durationSec, wanted)
         }.getOrNull() ?: return null
         val url = android.net.Uri.fromFile(file).toString()
         streamCache[song] = url
@@ -390,7 +409,14 @@ object SongPlayer {
                 val info = losslessTrackInfo(query)
                 if (info.title.isBlank() || info.artist.isBlank()) return@withLock
                 Log.d(TAG, "look-ahead: fetching ${info.title} from Soulseek")
-                runCatching { com.music.spotui.soulseek.SoulseekSource.flac(ctx, key, info.title, info.artist, info.durationSec) }
+                // Stop once it's neither next nor playing (the queue or track changed).
+                fun stillWanted(): Boolean {
+                    if (currentRequest == query) return true
+                    val q = state.queue.value
+                    val cur = q.indexOfFirst { it.id == state.songId.value }
+                    return cur >= 0 && q.getOrNull(cur + 1)?.url == query
+                }
+                runCatching { com.music.spotui.soulseek.SoulseekSource.flac(ctx, key, info.title, info.artist, info.durationSec, ::stillWanted) }
             }
         }
     }
@@ -406,18 +432,15 @@ object SongPlayer {
             currentSource = sourceCache[song] ?: currentSource
             currentQuality = qualityCache[song].orEmpty()
             startStream(song, fast, ctx, streamMimeType(fast, sourceCache[song].orEmpty()), lookahead = false)
-            // Already lossless (cached Soulseek FLAC, Deezer HiFi): nothing to upgrade.
-            if (isLosslessSource(song)) { soulseekLookahead(ctx); return }
+            upgradeToFlac(song, ctx) // no-op (just the look-ahead) when already lossless
+            return
         }
+        // Nothing else plays it: wait for the FLAC.
         val better = withContext(Dispatchers.IO) { soulseekFetch(song, ctx) }
-        // This song's lookup is done; use the time left for the next one.
         soulseekLookahead(ctx)
         if (currentRequest != song) return
-        when {
-            better != null && fast != null -> swapToLossless(song, better)
-            better != null -> startStream(song, better, ctx, streamMimeType(better, sourceCache[song].orEmpty()), lookahead = false)
-            fast == null -> streamFailed(song, ctx)
-        }
+        if (better != null) startStream(song, better, ctx, streamMimeType(better, sourceCache[song].orEmpty()), lookahead = false)
+        else streamFailed(song, ctx)
     }
 
     /**
@@ -1359,7 +1382,7 @@ object SongPlayer {
             if (p.currentMediaItemIndex > 0) p.removeMediaItems(0, p.currentMediaItemIndex)
             appCtx?.let { ctx ->
                 scope.launch { resolveStreamUrl(query, ctx, forPlayback = true) } // badge
-                soulseekLookahead(ctx)
+                upgradeToFlac(query, ctx)
             }
             onPreloadedTrackStarted?.invoke(query)
         }
@@ -1803,6 +1826,7 @@ object SongPlayer {
                 currentRequest = next.url
                 sourceCache[next.url]?.let { currentSource = it }
                 currentQuality = qualityCache[next.url].orEmpty()
+                appCtx?.let { upgradeToFlac(next.url, it) }
                 boundState?.updateSongState(
                     next.coverUri, next.title, next.singer, true,
                     next.id, pendingNextSongIdx, next.album,

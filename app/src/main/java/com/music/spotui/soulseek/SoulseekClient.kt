@@ -175,13 +175,27 @@ object SoulseekClient {
      * peer's TransferRequest, accepts it, then receives the file bytes over an 'F'
      * connection. Blocking; returns true only when the full file was written.
      */
-    @Synchronized // one transfer at a time: the read loops route to a single activeDownload
+    // One transfer at a time: the read loops route to a single activeDownload. Its own
+    // lock, not @Synchronized: that one is login's, which waited out whole transfers.
+    private val transferLock = Any()
+
     fun download(
         file: SlskFile,
         outFile: File,
         timeoutMs: Long = 120_000,
         onProgress: ((Long, Long) -> Unit)? = null,
+        // Stop when the caller no longer needs the file (the song was skipped).
+        cancelled: () -> Boolean = { false },
+    ): Boolean = synchronized(transferLock) { downloadLocked(file, outFile, timeoutMs, onProgress, cancelled) }
+
+    private fun downloadLocked(
+        file: SlskFile,
+        outFile: File,
+        timeoutMs: Long,
+        onProgress: ((Long, Long) -> Unit)?,
+        cancelled: () -> Boolean,
     ): Boolean {
+        if (cancelled()) { lastError = "cancelled"; return false }
         if (!loggedIn) { lastError = "not logged in"; return false }
         lastError = null
         val state = DownloadState(file.username, file.filename, expectedSize = file.size, outFile = outFile)
@@ -205,12 +219,13 @@ object SoulseekClient {
             fun waiting(now: Long) = now < deadline ||
                 (now < deadline + 120_000 && now - state.lastBytesAt < 15_000)
             while (!state.done && waiting(System.currentTimeMillis())) {
+                if (cancelled()) { lastError = "cancelled"; break }
                 val ev = state.events.poll(2, TimeUnit.SECONDS) ?: continue
                 when (ev) {
                     "denied", "failed" -> { state.done = true; state.ok = false }
                 }
             }
-            if (!state.done) lastError = "timed out waiting for ${file.username}"
+            if (!state.done && lastError == null) lastError = "timed out waiting for ${file.username}"
             return state.ok
         } catch (e: Exception) {
             lastError = e.message ?: "download error"
