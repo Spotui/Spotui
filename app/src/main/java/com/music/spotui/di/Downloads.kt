@@ -238,6 +238,28 @@ object Downloads {
                 }
             }
         }
+        // Lossless FLAC from Soulseek, sharing playback's cache (same key as SongPlayer.soulseekKey).
+        if (dlQuality.lossless && SongPlayer.soulseekEnabled &&
+            com.music.spotui.data.preferences.isSoulseekEnabled(appContext) &&
+            song.title.isNotBlank() && song.singer.isNotBlank()
+        ) {
+            val key = song.spotifyTrackId.ifBlank { song.url.hashCode().toUInt().toString() }
+            val flac = runCatching {
+                com.music.spotui.soulseek.SoulseekSource.flac(
+                    appContext, key, song.title, song.singer.substringBefore(",").trim(), song.durationMs / 1000,
+                )
+            }.getOrNull()
+            if (flac != null) {
+                val dir = java.io.File(appContext.filesDir, "downloads").apply { mkdirs() }
+                val outFile = java.io.File(dir, "${song.id}.flac")
+                if (runCatching { flac.copyTo(outFile, overwrite = true) }.isSuccess) {
+                    com.music.spotui.data.preferences.addDownload(appContext, song, outFile.absolutePath)
+                    Log.d(TAG, "lossless downloaded (Soulseek): ${song.title}")
+                    return true
+                }
+            }
+            Log.d(TAG, "no Soulseek FLAC, falling back for: ${song.title}")
+        }
         // Deezer MP3 (held above) before a YouTube m4a, except MP3 128 at High,
         // which YouTube's Opus beats (#66); that one stays as the last resort.
         val ytFirst = heldDeezer?.lowBitrate == true && SongPlayer.youtubeEnabled &&
