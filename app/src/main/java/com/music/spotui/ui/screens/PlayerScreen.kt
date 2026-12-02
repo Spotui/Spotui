@@ -1210,25 +1210,6 @@ fun PlayerOptionsSheet(
                         }
                     }
                 }
-                // Soulseek-only FLAC download, also replacing an existing lossy download.
-                val isFlacDownload = downloaded && com.music.spotui.data.preferences
-                    .downloadedPathForQuery(context, currentSong?.url.orEmpty())?.endsWith(".flac") == true
-                val song = currentSong
-                if (song != null && !isFlacDownload && !downloadingNow) {
-                    PlayerMenuRow(
-                        icon = ImageVector.vectorResource(R.drawable.ic_download),
-                        label = if (downloaded) "Replace with FLAC (Soulseek)" else "Download FLAC (Soulseek)",
-                        iconTint = Color.White,
-                    enabled = currentSong != null,
-                    ) {
-                        downloadingNow = true
-                        android.widget.Toast.makeText(context, "Searching Soulseek — this can take a few minutes", android.widget.Toast.LENGTH_SHORT).show()
-                        com.music.spotui.di.Downloads.downloadSong(song, context, soulseekOnly = true) { ok ->
-                            downloadingNow = false
-                            if (ok) downloaded = true
-                        }
-                    }
-                }
                 PlayerMenuRow(
                     icon = Icons.Default.PlayArrow,
                     iconTint = if (currentAlternative != null) Color(AppPalette.toArgb()) else Color.White,
