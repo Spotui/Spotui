@@ -24,11 +24,23 @@ object SoulseekSource {
     fun cached(context: Context, cacheKey: String): File? =
         File(File(context.cacheDir, "slsk"), "$cacheKey.flac").takeIf { it.length() > 0 }
 
+    // One fetch per song at a time. Playback and a download of the same song both wrote
+    // <key>.flacpart and deleted it on a failed peer, wiping the other's transfer: every
+    // peer then looked wrong and the download fell back to m4a.
+    private val songLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
     /** Cached or freshly fetched FLAC for the track, or null. Blocking: IO only. */
     fun flac(
         context: Context, cacheKey: String, title: String, artist: String, durationSec: Int,
         // Checked between steps: a skipped song stops fetching and frees the client.
         wanted: () -> Boolean = { true },
+    ): File? = synchronized(songLocks.getOrPut(cacheKey) { Any() }) {
+        fetchLocked(context, cacheKey, title, artist, durationSec, wanted)
+    }
+
+    private fun fetchLocked(
+        context: Context, cacheKey: String, title: String, artist: String, durationSec: Int,
+        wanted: () -> Boolean,
     ): File? {
         val dir = File(context.cacheDir, "slsk").apply { mkdirs() }
         val file = File(dir, "$cacheKey.flac")
@@ -65,8 +77,6 @@ object SoulseekSource {
         for (c in candidates.distinctBy { it.username }.take(4)) {
             val left = deadline - System.currentTimeMillis()
             if (left < 10_000 || !wanted()) break
-            // Playback and a download can want the same song: the other one may have it now.
-            if (file.length() > 0) return file
             val fetched = SoulseekClient.download(c, part, timeoutMs = minOf(90_000, left), cancelled = { !wanted() })
             when {
                 !fetched -> Log.d(TAG, "fetch from ${c.username} failed: ${SoulseekClient.lastError ?: "timed out"}")
