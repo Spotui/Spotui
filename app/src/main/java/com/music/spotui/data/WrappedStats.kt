@@ -10,14 +10,15 @@ data class WrappedStats(
     /** Most listened genre (weighted by artist rank), or null when none are tagged. */
     val topGenre: String?,
     val genreCount: Int,
-    /** 0–100: how mainstream the top tracks are (Spotify popularity). */
-    val mainstreamScore: Int,
+    /** 0–100: how mainstream the top tracks are (Spotify popularity); null when unknown. */
+    val mainstreamScore: Int?,
     /** Top tracks by the #1 artist. */
     val topArtistTrackCount: Int,
     val distinctArtistsInTracks: Int,
 ) {
-    val tasteLabel: String
+    val tasteLabel: String?
         get() = when {
+            mainstreamScore == null -> null
             mainstreamScore >= 70 -> "Mainstream"
             mainstreamScore >= 45 -> "Explorer"
             else -> "Underground"
@@ -38,7 +39,7 @@ data class WrappedStats(
                 tracks = tracks,
                 topGenre = genreScore.maxByOrNull { it.value }?.key?.let(::titleCase),
                 genreCount = genreScore.size,
-                mainstreamScore = if (popularity.isEmpty()) 50 else popularity.average().toInt(),
+                mainstreamScore = popularity.takeIf { it.isNotEmpty() }?.average()?.toInt(),
                 topArtistTrackCount = tracks.count { t -> t.artists.any { it.id == topArtistId } },
                 distinctArtistsInTracks = tracks.flatMap { t -> t.artists.map { it.id } }.toSet().size,
             )

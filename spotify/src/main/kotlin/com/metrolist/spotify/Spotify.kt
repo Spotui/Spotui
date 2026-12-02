@@ -1213,6 +1213,48 @@ object Spotify {
 
     // ── Top Artists (REST fallback — no GQL equivalent) ─────────────────
 
+    /**
+     * Top artists and tracks from the web player's own profile query. The public
+     * me/top endpoints answer HTTP 429 for the web-player token most of the time.
+     * [timeRange]: SHORT_TERM, MID_TERM or LONG_TERM. No genres or popularity:
+     * see [artistsByIds] / [tracksByIds].
+     */
+    suspend fun userTopContent(
+        timeRange: String,
+        limit: Int = 50,
+    ): Result<Pair<List<SpotifyArtist>, List<SpotifyTrack>>> = runCatching {
+        val input = buildJsonObject {
+            put("offset", 0); put("limit", limit); put("sortBy", "AFFINITY"); put("timeRange", timeRange)
+        }
+        val profile = graphqlPost(
+            "userTopContent",
+            buildJsonObject {
+                put("includeTopArtists", true); put("topArtistsInput", input)
+                put("includeTopTracks", true); put("topTracksInput", input)
+            },
+        ).obj("data")?.obj("me")?.obj("profile")
+        fun items(key: String, type: String) = profile?.obj(key)?.arr("items")
+            ?.mapNotNull { (it as? JsonObject)?.obj("data") }
+            ?.filter { (it.str("__typename") ?: type) == type }
+            .orEmpty()
+        items("topArtists", "Artist").map(::parseGqlSearchArtist) to
+            items("topTracks", "Track").map { parseGqlTrack(it) }
+    }
+
+    /** Full artists (with genres) for up to 50 ids. */
+    suspend fun artistsByIds(ids: List<String>): Result<List<SpotifyArtist>> = runCatching {
+        authenticatedGet<RelatedArtistsResponse>("artists", failFastOn429 = true) {
+            parameter("ids", ids.take(50).joinToString(","))
+        }.artists
+    }
+
+    /** Full tracks (with popularity) for up to 50 ids. */
+    suspend fun tracksByIds(ids: List<String>): Result<List<SpotifyTrack>> = runCatching {
+        authenticatedGet<ArtistTopTracksResponse>("tracks", failFastOn429 = true) {
+            parameter("ids", ids.take(50).joinToString(","))
+        }.tracks
+    }
+
     suspend fun topArtists(
         timeRange: String = "medium_term",
         limit: Int = 50,

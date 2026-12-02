@@ -56,10 +56,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+// userTopContent's time ranges (the web player's profile query).
 private val periods = listOf(
-    "short_term" to "Last 4 weeks",
-    "medium_term" to "Last 6 months",
-    "long_term" to "All time",
+    "SHORT_TERM" to "Last 4 weeks",
+    "MID_TERM" to "Last 6 months",
+    "LONG_TERM" to "All time",
 )
 
 // One bold gradient per card, like Wrapped.
@@ -82,7 +83,7 @@ private const val CARD_MS = 7_000L
  */
 @Composable
 fun WrappedScreen(navController: NavController) {
-    var period by remember { mutableStateOf("medium_term") }
+    var period by remember { mutableStateOf("MID_TERM") }
     var reload by remember { mutableIntStateOf(0) }
     var stats by remember { mutableStateOf<WrappedStats?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -91,9 +92,19 @@ fun WrappedScreen(navController: NavController) {
         stats = null; error = null
         val result = withContext(Dispatchers.IO) {
             runCatching {
-                val artists = Spotify.topArtists(period, limit = 50).getOrThrow().items
-                val tracks = Spotify.topTracks(period, limit = 50).getOrThrow().items
-                WrappedStats.from(artists, tracks)
+                // The public me/top endpoints are rate-limited (HTTP 429) for this token;
+                // the web player's own query isn't.
+                val (gqlArtists, gqlTracks) = Spotify.userTopContent(period).getOrThrow()
+                // Genres and popularity only come from the public API: best effort, the
+                // genre and taste cards are skipped without them.
+                val genres = Spotify.artistsByIds(gqlArtists.map { it.id }).getOrNull()
+                    ?.associate { it.id to it.genres }.orEmpty()
+                val popularity = Spotify.tracksByIds(gqlTracks.map { it.id }).getOrNull()
+                    ?.associate { it.id to it.popularity }.orEmpty()
+                WrappedStats.from(
+                    gqlArtists.map { it.copy(genres = genres[it.id].orEmpty()) },
+                    gqlTracks.map { it.copy(popularity = popularity[it.id]) },
+                )
             }
         }
         result.onSuccess { stats = it }.onFailure {
@@ -108,7 +119,7 @@ fun WrappedScreen(navController: NavController) {
             error != null -> Message(error!!, "Try again") { reload++ }
             s == null -> CircularProgressIndicator(color = Color(0xFF1ED760), modifier = Modifier.align(Alignment.Center))
             s.artists.isEmpty() && s.tracks.isEmpty() ->
-                Message("Not enough listening on your Spotify account for this period yet.", "All time") { period = "long_term" }
+                Message("Not enough listening on your Spotify account for this period yet.", "All time") { period = "LONG_TERM" }
             else -> Story(s, periods.first { it.first == period }.second, onPeriod = { period = it })
         }
         Icon(
@@ -153,7 +164,7 @@ private fun Story(s: WrappedStats, periodLabel: String, onPeriod: (String) -> Un
                 Triple(t.name, t.artists.joinToString { it.name }, t.album?.images?.lastOrNull()?.url)
             })
         }
-        if (s.tracks.isNotEmpty()) add { TasteCard(s) }
+        if (s.mainstreamScore != null) add { TasteCard(s) }
         add { SummaryCard(s, periodLabel) }
     }
     var index by remember(s) { mutableIntStateOf(0) }
@@ -294,13 +305,14 @@ private fun ListCard(title: String, rows: List<Triple<String, String, String?>>)
 
 @Composable
 private fun TasteCard(s: WrappedStats) {
+    val label = s.tasteLabel ?: return
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
         SmallText("Your listening personality")
         Spacer(Modifier.height(12.dp))
-        BigText(s.tasteLabel, 56)
+        BigText(label, 56)
         Spacer(Modifier.height(24.dp))
         SmallText(
-            when (s.tasteLabel) {
+            when (label) {
                 "Mainstream" -> "You keep up with the hits: your top songs scored ${s.mainstreamScore}/100 on popularity."
                 "Explorer" -> "Half charts, half deep cuts: your top songs scored ${s.mainstreamScore}/100 on popularity."
                 else -> "You dig where others don't: your top songs scored just ${s.mainstreamScore}/100 on popularity."

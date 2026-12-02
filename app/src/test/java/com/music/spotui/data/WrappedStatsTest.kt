@@ -40,6 +40,7 @@ class WrappedStatsTest {
     fun emptyDataIsSafe() {
         val stats = WrappedStats.from(emptyList(), emptyList())
         assertNull(stats.topGenre)
-        assertEquals(50, stats.mainstreamScore)
+        assertNull(stats.mainstreamScore)
+        assertNull(stats.tasteLabel)
     }
 }
