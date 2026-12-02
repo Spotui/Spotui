@@ -26,10 +26,21 @@ object SoulseekSource {
         val file = File(dir, "$cacheKey.flac")
         if (file.length() > 0) return file.also { it.setLastModified(System.currentTimeMillis()) }
         if (!login(context)) return null
-        val query = "${artist.substringBefore(",")} ${baseTitle(title)}".replace(Regex("""[^\p{L}\p{Nd}\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+        fun clean(s: String) = s.replace(Regex("""[^\p{L}\p{Nd}\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+        val artistWords = clean(artist.substringBefore(","))
+        val query = "$artistWords ${clean(baseTitle(title))}"
         // Peers answer by connecting to us; from behind NAT that takes a while.
-        val results = SoulseekClient.search(query, windowMs = 10_000)
-        val candidates = ranked(results, title, artist, durationSec)
+        var results = SoulseekClient.search(query, windowMs = 10_000)
+        var candidates = ranked(results, title, artist, durationSec)
+        if (candidates.isEmpty()) {
+            // The server bans phrases (e.g. "Kendrick Lamar": 0 results) and peers ignore
+            // searches containing them. "*endrick *amar" matches the same files.
+            val wildQuery = "${wildcardWords(artistWords)} ${clean(baseTitle(title))}"
+            if (wildQuery != query) {
+                results = SoulseekClient.search(wildQuery, windowMs = 10_000)
+                candidates = ranked(results, title, artist, durationSec)
+            }
+        }
         if (candidates.isEmpty()) {
             Log.d(TAG, "no matching FLAC for \"$query\" (${results.size} results, ${results.count { it.isFlac }} FLAC)")
             return null
@@ -73,7 +84,11 @@ object SoulseekSource {
     internal fun baseTitle(title: String): String =
         title.substringBefore(" - ").replace(Regex("""\s*[(\[][^)\]]*[)\]]"""), "").trim().ifEmpty { title }
 
-    private val otherVersion = Regex("""\b(live|remix|instrumental|karaoke|acoustic|cover|sped|slowed|nightcore)\b""")
+    /** "Kendrick Lamar" → "*endrick *amar": Soulseek's partial-word match, dodging banned phrases. */
+    internal fun wildcardWords(words: String): String =
+        words.split(' ').joinToString(" ") { if (it.length >= 3) "*" + it.drop(1) else it }
+
+    private val otherVersion =Regex("""\b(live|remix|instrumental|karaoke|acoustic|cover|sped|slowed|nightcore)\b""")
 
     /**
      * Same song only: a FLAC whose file name holds the title and whose path holds the

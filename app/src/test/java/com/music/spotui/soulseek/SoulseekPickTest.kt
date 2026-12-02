@@ -49,4 +49,10 @@ class SoulseekPickTest {
         val id3 = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 4, 0, 0, 0, 0, 2, 44)
         assertEquals(213, SoulseekSource.flacLengthSec(id3 + ByteArray(300) + flac))
     }
+
+    @Test
+    fun bannedArtistPhraseBecomesWildcards() {
+        assertEquals("*endrick *amar", SoulseekSource.wildcardWords("Kendrick Lamar"))
+        assertEquals("*oize MC", SoulseekSource.wildcardWords("Noize MC"))
+    }
 }
