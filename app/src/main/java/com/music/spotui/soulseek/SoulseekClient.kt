@@ -104,6 +104,9 @@ object SoulseekClient {
     @Volatile var lastError: String? = null
         private set
 
+    /** Logged-in account name, or null. */
+    val loggedInAs: String? get() = username.takeIf { loggedIn }
+
     // ── Public API ───────────────────────────────────────────────────────────
 
     /** Connect + log in (idempotent). Returns true on success. Blocking. */
@@ -126,7 +129,10 @@ object SoulseekClient {
             }
             sendLogin(user, password)
 
-            val ok = loginOk.poll(15, TimeUnit.SECONDS) ?: false
+            // No reply at all: the server ignores new-account logins from an IP that
+            // registered many recently. Say so instead of failing silently.
+            val ok = loginOk.poll(15, TimeUnit.SECONDS)
+                ?: false.also { if (lastError == null) lastError = "no reply from the Soulseek server" }
             if (ok) {
                 loggedIn = true
                 sendSetWaitPort(LISTEN_PORT)

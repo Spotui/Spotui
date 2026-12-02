@@ -16,6 +16,10 @@ object SoulseekSource {
     private const val TAG = "SoulseekSource"
     private const val CACHE_LIMIT_BYTES = 1L shl 30 // 1 GB of cached FLACs
 
+    /** What the last fetch did, for Settings: failures were silent before. */
+    @Volatile var lastStatus: String = "Not used yet"
+        private set
+
     /** Already-fetched FLAC for the track, or null. Cheap: no network. */
     fun cached(context: Context, cacheKey: String): File? =
         File(File(context.cacheDir, "slsk"), "$cacheKey.flac").takeIf { it.length() > 0 }
@@ -29,7 +33,11 @@ object SoulseekSource {
         val dir = File(context.cacheDir, "slsk").apply { mkdirs() }
         val file = File(dir, "$cacheKey.flac")
         if (file.length() > 0) return file.also { it.setLastModified(System.currentTimeMillis()) }
-        if (!wanted() || !login(context)) return null
+        if (!wanted()) return null
+        if (!login(context)) {
+            lastStatus = "Can't log in: ${SoulseekClient.lastError ?: "unknown error"}"
+            return null
+        }
         fun clean(s: String) = s.replace(Regex("""[^\p{L}\p{Nd}\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
         val artistWords = clean(artist.substringBefore(","))
         val query = "$artistWords ${clean(baseTitle(title))}"
@@ -47,6 +55,7 @@ object SoulseekSource {
         }
         if (candidates.isEmpty()) {
             Log.d(TAG, "no matching FLAC for \"$query\" (${results.size} results, ${results.count { it.isFlac }} FLAC)")
+            if (wanted()) lastStatus = "No matching FLAC for \"$query\" (${results.size} results)"
             return null
         }
         // Peers often refuse (queue full, they don't upload to accounts sharing nothing),
@@ -64,12 +73,14 @@ object SoulseekSource {
                 !isRightTrack(part, durationSec) -> Log.d(TAG, "${c.username}: not the expected FLAC, skipped")
                 part.renameTo(file) -> {
                     Log.d(TAG, "FLAC from ${c.username}: ${c.displayName}")
+                    lastStatus = "Got FLAC: ${c.displayName}"
                     trimCache(dir)
                     return file
                 }
             }
             part.delete()
         }
+        if (wanted()) lastStatus = "Found \"$query\" but no peer delivered it: ${SoulseekClient.lastError ?: "timed out"}"
         return null
     }
 

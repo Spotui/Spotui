@@ -341,13 +341,31 @@ fun SettingsScreen(navController: NavController) {
             var soulseekOn by remember { mutableStateOf(com.music.spotui.data.preferences.isSoulseekEnabled(context)) }
             SettingsSwitchRow(
                 title = "Soulseek lossless fallback",
-                subtitle = "When the FLAC servers miss, fetch FLACs from Soulseek (peer-to-peer). Uses data and shows your IP to peers.",
+                subtitle = "With Lossless selected, fetch FLACs from Soulseek (peer-to-peer) for playback and downloads. Uses data and shows your IP to peers.",
                 checked = soulseekOn,
             ) {
                 soulseekOn = it
                 com.music.spotui.data.preferences.setSoulseekEnabled(context, it)
                 // Off: leave the network now and close the listening port.
                 if (!it) Thread { com.music.spotui.soulseek.SoulseekClient.disconnect() }.start()
+            }
+            if (soulseekOn) {
+                // Live status, so a failing login or search is visible instead of silent.
+                var slskStatus by remember { mutableStateOf("") }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        val account = com.music.spotui.soulseek.SoulseekClient.loggedInAs
+                        slskStatus = (if (account != null) "Connected as $account" else "Not connected") +
+                            "\nLast: " + com.music.spotui.soulseek.SoulseekSource.lastStatus
+                        kotlinx.coroutines.delay(2_000)
+                    }
+                }
+                Text(
+                    text = slskStatus,
+                    color = Color(0xFFB3B3B3),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 6.dp),
+                )
             }
 
             Spacer(Modifier.height(12.dp))

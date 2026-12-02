@@ -315,8 +315,8 @@ object SongPlayer {
             player!!.playWhenReady = true
         }
         startPositionWatch()
-        // Quick-start songs trigger it after their own upgrade instead.
-        if (lookahead) soulseekLookahead(appContext)
+        // A replay (stream cached, so no quick start) upgrades too; quick start calls it itself.
+        if (lookahead) upgradeToFlac(song, appContext)
     }
 
     private fun streamFailed(song: String, appContext: Context) {
