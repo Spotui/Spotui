@@ -3,5 +3,4 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="spotify_session.xml"/>
     <exclude domain="sharedpref" path="Deezer.xml"/>
-    <exclude domain="sharedpref" path="mornye_extension_secret.xml"/>
 </full-backup-content>

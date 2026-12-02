@@ -72,9 +72,6 @@ fun YouTubeLoginScreen(navController: NavController, next: String = "") {
             status = "YouTube Music connected"
             delay(350)
             when (next) {
-                "mornye" -> {
-                    navController.navigate("${Routes.MornyeExtensions.route}?next=home")
-                }
                 "home" -> {
                     navController.navigate(Routes.Home.route) {
                         popUpTo(Routes.MusicSource.route) { inclusive = true }

@@ -4,11 +4,9 @@
     <cloud-backup>
         <exclude domain="sharedpref" path="spotify_session.xml"/>
         <exclude domain="sharedpref" path="Deezer.xml"/>
-        <exclude domain="sharedpref" path="mornye_extension_secret.xml"/>
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="spotify_session.xml"/>
         <exclude domain="sharedpref" path="Deezer.xml"/>
-        <exclude domain="sharedpref" path="mornye_extension_secret.xml"/>
     </device-transfer>
 </data-extraction-rules>

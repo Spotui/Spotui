@@ -48,16 +48,12 @@ object SongPlayer {
     // cache hit can restore the correct source badge.
     private val sourceCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    // ── Lossless (Mornye extensions) ──
-    // When enabled, playback first tries the selected Mornye extension providers
-    // for a lossless FLAC file, then falls back to YouTube if none can resolve it.
-    // Trades a little first-tap latency for true lossless audio.
+    // ── Lossless (Soulseek FLAC) ──
     @Volatile var losslessStreaming = true
-    @Volatile var losslessHiRes = true
 
     // Source kill-switches. The Spotify web player is currently broken (off).
-    // YouTube is the last-resort fallback, kept on so tracks Mornye extensions miss or
-    // can't serve during a proxy cooldown still play — with the wrong-song guards
+    // YouTube is the last-resort fallback, kept on so tracks no other source has
+    // still play — with the wrong-song guards
     // (videoId match check + artist/title scoring + candidate fallback).
     @Volatile var webPlayerEnabled = false
     @Volatile var youtubeEnabled = true
@@ -66,15 +62,15 @@ object SongPlayer {
     // When enabled and a Deezer account is logged in (ARL stored), playback tries
     // Deezer FIRST (ISRC → Deezer track → encrypted CDN stream, decrypted on the
     // fly by DeezerDataSource). Quality follows the account tier: free → MP3 128,
-    // Premium → MP3 320 / FLAC. Falls back to Mornye extensions/YouTube on any miss.
+    // Premium → MP3 320 / FLAC. Falls back to Soulseek/YouTube on any miss.
     @Volatile var deezerEnabled = true
 
     // Soulseek P2P as the last lossless fallback (see SoulseekSource).
     @Volatile var soulseekEnabled = true
 
     // Which engine is feeding the CURRENT track, for the on-screen source badge.
-    // "Lossless" (selected Mornye download providers) is NOT Spotify — surfaced so the
-    // user knows real Spotify vs a lossless mirror vs the YouTube fallback.
+    // "Lossless" (Soulseek) is NOT Spotify — surfaced so the
+    // user knows real Spotify vs a lossless copy vs the YouTube fallback.
     @Volatile var currentSource: String = "YouTube"
         private set
     // Human-readable quality of the CURRENT stream (e.g. "FLAC 16-bit",
@@ -741,28 +737,6 @@ object SongPlayer {
                 Log.d(TAG, "deezer only ${r.qualityLabel}; trying better sources first for: $song")
             } else {
                 Log.d(TAG, "deezer miss ($r), continuing for: $song")
-            }
-        }
-
-        // Lossless FLAC: resolve through installed and selected Mornye extensions.
-        if (losslessStreaming && quality.lossless) {
-            (trackIdRegistry[song] ?: spotifyTrackIdForPlayback(song))?.let { spotifyId ->
-                val r = kotlinx.coroutines.withTimeoutOrNull(15_000) {
-                    com.music.spotui.lossless.LosslessSource.resolve(appContext, spotifyId, losslessTrackInfo(song), losslessHiRes)
-                }
-                if (r is com.music.spotui.lossless.LosslessSource.Result.Success) {
-                    val flacQuality = "FLAC ${r.track.quality}-bit"
-                    if (forPlayback) {
-                        currentSource = "Lossless • ${r.track.provider}"
-                        currentQuality = flacQuality
-                    }
-                    streamCache[song] = r.track.url
-                    sourceCache[song] = "Lossless • ${r.track.provider}"
-                    qualityCache[song] = flacQuality
-                    return r.track.url
-                } else {
-                    Log.d(TAG, "lossless miss ($r) for: $song")
-                }
             }
         }
 

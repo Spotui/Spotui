@@ -40,9 +40,10 @@ private const val DEEZER_PURPLE = 0xFFA238FF
  */
 @Composable
 fun DeezerIntroScreen(navController: NavController) {
-    // Keep the Mornye project links available as the final optional onboarding step.
     val goHome: () -> Unit = {
-        navController.navigate("${Routes.MornyeExtensions.route}?next=home")
+        navController.navigate(Routes.Home.route) {
+            popUpTo(Routes.DeezerIntro.route) { inclusive = true }
+        }
     }
 
     Box(

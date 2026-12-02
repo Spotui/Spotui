@@ -84,9 +84,6 @@ fun DeezerLoginScreen(navController: NavController, next: String = "") {
                         statusMessage = "Signed in — $tier"
                         delay(400)
                         when (next) {
-                            "mornye" -> {
-                                navController.navigate("${Routes.MornyeExtensions.route}?next=home")
-                            }
                             "home" -> {
                                 navController.navigate(Routes.Home.route) {
                                     popUpTo(Routes.MusicSource.route) { inclusive = true }

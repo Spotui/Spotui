@@ -403,7 +403,7 @@ fun PlayerScreen(navController: NavController) {
                     .padding(0.dp, 0.dp, 0.dp, 50.dp)
             ){
                 // Reads each 300ms tick (songProgress recomposition) so it reflects
-                // the current engine — Spotify vs Lossless (Mornye extensions) vs YouTube.
+                // the current engine — Spotify vs Lossless (Soulseek) vs YouTube.
                 PlayerInfo(
                     songTitle, songSinger, songId, context, isLiked,
                     source = SongPlayer.currentSource,

@@ -337,28 +337,6 @@ fun SettingsScreen(navController: NavController) {
             }
 
             Spacer(Modifier.height(12.dp))
-            SectionTitle("Mornye")
-            Text(
-                text = "Install and choose Mornye download extensions for FLAC playback and downloads.",
-                color = Color(0xFFB3B3B3),
-                fontSize = 12.sp,
-                modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 6.dp),
-            )
-            Text(
-                text = "Manage Mornye extensions",
-                color = AppPalette,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable {
-                        navController.navigate(com.music.spotui.ui.navigation.Routes.MornyeExtensions.route)
-                    }
-                    .padding(vertical = 14.dp),
-            )
-
-            Spacer(Modifier.height(12.dp))
             SectionTitle("Soulseek (experimental)")
             var soulseekOn by remember { mutableStateOf(com.music.spotui.data.preferences.isSoulseekEnabled(context)) }
             SettingsSwitchRow(

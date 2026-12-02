@@ -238,29 +238,6 @@ object Downloads {
                 }
             }
         }
-        // Lossless FLAC: selected Mornye extensions. Saves verified .flac output.
-        if (SongPlayer.losslessStreaming && song.spotifyTrackId.isNotBlank()) {
-            val r = kotlinx.coroutines.withTimeoutOrNull(45_000) {
-                com.music.spotui.lossless.LosslessSource.resolve(
-                    appContext, song.spotifyTrackId,
-                    com.music.spotui.lossless.LosslessSource.TrackInfo(
-                        song.title, song.singer.substringBefore(",").trim(), song.durationMs / 1000,
-                    ),
-                    preferHiRes = SongPlayer.losslessHiRes,
-                )
-            }
-            if (r is com.music.spotui.lossless.LosslessSource.Result.Success) {
-                val dir = java.io.File(appContext.filesDir, "downloads").apply { mkdirs() }
-                val outFile = java.io.File(dir, "${song.id}.flac")
-                val tmpFile = java.io.File(dir, "${song.id}.flacpart")
-                if (httpDownloadRanged(r.track.url, tmpFile, song.url) && tmpFile.renameTo(outFile)) {
-                    com.music.spotui.data.preferences.addDownload(appContext, song, outFile.absolutePath)
-                    Log.d(TAG, "lossless downloaded (${r.track.provider} ${r.track.quality}-bit): ${song.title}")
-                    return true
-                }
-                runCatching { tmpFile.delete() }
-            }
-        }
         // Deezer MP3 (held above) before a YouTube m4a, except MP3 128 at High,
         // which YouTube's Opus beats (#66); that one stays as the last resort.
         val ytFirst = heldDeezer?.lowBitrate == true && SongPlayer.youtubeEnabled &&
