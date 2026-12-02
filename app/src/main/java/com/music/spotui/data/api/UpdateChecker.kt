@@ -37,9 +37,13 @@ object UpdateChecker {
                     conn.disconnect()
                 }
                 val o = JSONObject(body)
+                // Straight to the APK when the release has one, else the release page.
+                val assets = o.optJSONArray("assets")
+                val apk = (0 until (assets?.length() ?: 0)).mapNotNull { assets?.optJSONObject(it) }
+                    .firstOrNull { it.optString("name").endsWith(".apk") }?.optString("browser_download_url")
                 p.edit()
                     .putString("latest", o.optString("tag_name"))
-                    .putString("url", o.optString("html_url").ifBlank { RELEASES_PAGE })
+                    .putString("url", apk?.ifBlank { null } ?: o.optString("html_url").ifBlank { RELEASES_PAGE })
                     .putLong("checked_at", now)
                     .apply()
             }
@@ -47,6 +51,20 @@ object UpdateChecker {
         val latest = p.getString("latest", null) ?: return null
         return if (isNewer(latest, current)) Update(latest.removePrefix("v"), p.getString("url", null) ?: RELEASES_PAGE) else null
     }
+
+    /** Whether the launch popup should offer [update]: not skipped, popups not turned off. */
+    fun shouldPrompt(context: Context, update: Update): Boolean {
+        val p = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        return !p.getBoolean("never_prompt", false) && p.getString("skipped", null) != update.version
+    }
+
+    /** "Skip this version": no popup for [update]; a later release prompts again. */
+    fun skip(context: Context, update: Update) =
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString("skipped", update.version).apply()
+
+    /** "Never show again": no popups at all; the Home pill still shows updates. */
+    fun neverPrompt(context: Context) =
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean("never_prompt", true).apply()
 
     /** Numeric, part by part: "v1.10" is newer than "1.6"; missing parts count as 0. */
     internal fun isNewer(latest: String, current: String): Boolean {

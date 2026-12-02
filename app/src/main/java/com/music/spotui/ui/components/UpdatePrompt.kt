@@ -12,41 +12,46 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import com.music.spotui.data.update.UpdateChecker
+import com.music.spotui.BuildConfig
+import com.music.spotui.data.api.UpdateChecker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * Launch-time update prompt: checks the GitHub release once per app start and,
- * when a newer build exists, offers Upgrade / Dismiss / Don't show again
- * ("don't show again" is per release — the next release prompts again).
+ * Launch-time update popup for a newer GitHub release: Update / Skip this version /
+ * Never show again. Tapping outside just closes it until the next launch.
  */
 @Composable
 fun UpdatePrompt() {
     val context = LocalContext.current
-    var update by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
+    var update by remember { mutableStateOf<UpdateChecker.Update?>(null) }
 
     LaunchedEffect(Unit) {
-        update = UpdateChecker.check(context)
+        update = withContext(Dispatchers.IO) {
+            runCatching { UpdateChecker.check(context, BuildConfig.VERSION_NAME) }.getOrNull()
+        }?.takeIf { UpdateChecker.shouldPrompt(context, it) }
     }
 
     val info = update ?: return
     AlertDialog(
         onDismissRequest = { update = null },
         title = { Text("Update available") },
-        text = { Text("spotui ${info.version} is available. You're on an older version — upgrade to get the latest fixes and features.") },
+        text = { Text("Spotui ${info.version} is out (you have ${BuildConfig.VERSION_NAME}). Update to get the latest fixes and features.") },
         confirmButton = {
             TextButton(onClick = {
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)))
-                }
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.url))) }
                 update = null
-            }) { Text("Upgrade") }
+            }) { Text("Update") }
         },
         dismissButton = {
             TextButton(onClick = {
-                UpdateChecker.skipRelease(context, info)
+                UpdateChecker.neverPrompt(context)
                 update = null
-            }) { Text("Don't show again") }
-            TextButton(onClick = { update = null }) { Text("Dismiss") }
+            }) { Text("Never show again") }
+            TextButton(onClick = {
+                UpdateChecker.skip(context, info)
+                update = null
+            }) { Text("Skip") }
         },
     )
 }
