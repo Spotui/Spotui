@@ -27,7 +27,7 @@ import com.music.spotui.ui.screens.DeezerIntroScreen
 import com.music.spotui.ui.screens.MusicSourceScreen
 import com.music.spotui.ui.screens.YouTubeLoginScreen
 import com.music.spotui.ui.screens.LocalFilesScreen
-import com.music.spotui.ui.screens.SpotiflacVerifyScreen
+import com.music.spotui.ui.screens.MornyeExtensionsScreen
 import com.music.spotui.ui.screens.DownloadsScreen
 import com.music.spotui.ui.screens.HistoryScreen
 import com.music.spotui.ui.screens.HomeScreen
@@ -217,14 +217,14 @@ fun MyNavHost(
         }
 
         composable(
-            "${Routes.SpotiflacVerify.route}?next={next}",
+            "${Routes.MornyeExtensions.route}?next={next}",
             arguments = listOf(navArgument("next") { defaultValue = "" }),
         ) { navBackStackEntry ->
             LaunchedEffect(playerState) {
                 bottomBarState.value = false
                 bottomBarPlayerState.value = playerState != ""
             }
-            SpotiflacVerifyScreen(
+            MornyeExtensionsScreen(
                 navHostController,
                 next = navBackStackEntry.arguments?.getString("next").orEmpty(),
             )

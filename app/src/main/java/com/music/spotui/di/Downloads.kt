@@ -65,6 +65,19 @@ object Downloads {
      * file was written. Falls back gracefully if the server ignores Range (HTTP 200).
      */
     private fun httpDownloadRanged(url: String, tmpFile: java.io.File, query: String): Boolean {
+        if (url.startsWith("file://")) {
+            val path = android.net.Uri.parse(url).path ?: return false
+            val source = java.io.File(path)
+            if (!source.isFile) return false
+            return runCatching {
+                source.inputStream().buffered().use { input ->
+                    tmpFile.outputStream().buffered().use { output -> input.copyTo(output) }
+                }
+                downloadProgress[query] = 100
+                onDownloadsChanged?.invoke()
+                true
+            }.getOrDefault(false)
+        }
         val chunk = 8L * 1024 * 1024 // 8 MB
         var total = -1L
         var position = 0L
@@ -225,7 +238,7 @@ object Downloads {
                 }
             }
         }
-        // Lossless FLAC: SpotiFLAC gated (if verified) + Tidal/community. Saves .flac.
+        // Lossless FLAC: selected Mornye extensions. Saves verified .flac output.
         if (SongPlayer.losslessStreaming && song.spotifyTrackId.isNotBlank()) {
             val r = kotlinx.coroutines.withTimeoutOrNull(45_000) {
                 com.music.spotui.lossless.LosslessSource.resolve(

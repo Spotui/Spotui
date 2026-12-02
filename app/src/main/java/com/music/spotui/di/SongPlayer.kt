@@ -48,16 +48,15 @@ object SongPlayer {
     // cache hit can restore the correct source badge.
     private val sourceCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    // ── Lossless (SpotiFLAC) ──
-    // When enabled, playback first tries to resolve a lossless FLAC stream (Tidal/
-    // Amazon via SpotiFLAC's free community proxies) for the current track and only
-    // falls back to YouTube if no FLAC is available or the proxies are throttled.
+    // ── Lossless (Mornye extensions) ──
+    // When enabled, playback first tries the selected Mornye extension providers
+    // for a lossless FLAC file, then falls back to YouTube if none can resolve it.
     // Trades a little first-tap latency for true lossless audio.
     @Volatile var losslessStreaming = true
     @Volatile var losslessHiRes = true
 
     // Source kill-switches. The Spotify web player is currently broken (off).
-    // YouTube is the last-resort fallback, kept on so tracks SpotiFLAC misses or
+    // YouTube is the last-resort fallback, kept on so tracks Mornye extensions miss or
     // can't serve during a proxy cooldown still play — with the wrong-song guards
     // (videoId match check + artist/title scoring + candidate fallback).
     @Volatile var webPlayerEnabled = false
@@ -67,14 +66,14 @@ object SongPlayer {
     // When enabled and a Deezer account is logged in (ARL stored), playback tries
     // Deezer FIRST (ISRC → Deezer track → encrypted CDN stream, decrypted on the
     // fly by DeezerDataSource). Quality follows the account tier: free → MP3 128,
-    // Premium → MP3 320 / FLAC. Falls back to SpotiFLAC/YouTube on any miss.
+    // Premium → MP3 320 / FLAC. Falls back to Mornye extensions/YouTube on any miss.
     @Volatile var deezerEnabled = true
 
     // Soulseek P2P as the last lossless fallback (see SoulseekSource).
     @Volatile var soulseekEnabled = true
 
     // Which engine is feeding the CURRENT track, for the on-screen source badge.
-    // "Lossless" (SpotiFLAC: Tidal/Qobuz/Amazon) is NOT Spotify — surfaced so the
+    // "Lossless" (selected Mornye download providers) is NOT Spotify — surfaced so the
     // user knows real Spotify vs a lossless mirror vs the YouTube fallback.
     @Volatile var currentSource: String = "YouTube"
         private set
@@ -745,7 +744,7 @@ object SongPlayer {
             }
         }
 
-        // Lossless FLAC: SpotiFLAC gated (if verified) + Tidal/community, ISRC-matched.
+        // Lossless FLAC: resolve through installed and selected Mornye extensions.
         if (losslessStreaming && quality.lossless) {
             (trackIdRegistry[song] ?: spotifyTrackIdForPlayback(song))?.let { spotifyId ->
                 val r = kotlinx.coroutines.withTimeoutOrNull(15_000) {

@@ -1,5 +1,10 @@
 import java.util.Properties
 
+val mornyeRuntimeDir = rootProject.file("third_party/Mornye")
+val mornyeRustAbis = providers.environmentVariable("MORNYE_RUST_ANDROID_ABIS")
+    .orElse("arm64-v8a,armeabi-v7a")
+    .get()
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -22,6 +27,10 @@ android {
         versionName = "1.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters.clear()
+            abiFilters.addAll(mornyeRustAbis.split(","))
+        }
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -67,6 +76,11 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    sourceSets.getByName("main") {
+        java.srcDir(rootProject.file("third_party/Mornye/rust_backend/target/bindings/kotlin"))
+        jniLibs.srcDir(rootProject.file("third_party/Mornye/rust_backend/target/android/jniLibs"))
+    }
 }
 
 kotlin {
@@ -111,6 +125,8 @@ dependencies {
 
     //splashScreen
     implementation("androidx.core:core-splashscreen:1.0.1")
+    implementation("androidx.webkit:webkit:1.13.0")
+    implementation("net.java.dev.jna:jna:5.19.1@aar")
 
     //palette
     implementation("androidx.palette:palette-ktx:1.0.0")
@@ -134,3 +150,22 @@ dependencies {
     //core library desugaring (required by :innertube)
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 }
+
+val buildMornyeRuntime = tasks.register<Exec>("buildMornyeRuntime") {
+    workingDir(mornyeRuntimeDir)
+    commandLine("bash", "scripts/build_rust_backend.sh", "android")
+    environment("MORNYE_RUST_ANDROID_ABIS", mornyeRustAbis)
+    environment(
+        "ANDROID_NDK_HOME",
+        System.getenv("ANDROID_NDK_HOME")
+            ?: android.sdkDirectory.resolve("ndk/android-ndk-r30").absolutePath,
+    )
+    inputs.files(fileTree(mornyeRuntimeDir.resolve("rust_backend")) {
+        exclude("target/**")
+    })
+    inputs.file(mornyeRuntimeDir.resolve("scripts/build_rust_backend.sh"))
+    inputs.property("MORNYE_RUST_ANDROID_ABIS", mornyeRustAbis)
+    outputs.dir(mornyeRuntimeDir.resolve("rust_backend/target/bindings/kotlin"))
+    outputs.dir(mornyeRuntimeDir.resolve("rust_backend/target/android/jniLibs"))
+}
+tasks.named("preBuild").configure { dependsOn(buildMornyeRuntime) }

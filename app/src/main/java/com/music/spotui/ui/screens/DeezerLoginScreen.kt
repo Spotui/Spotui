@@ -84,8 +84,8 @@ fun DeezerLoginScreen(navController: NavController, next: String = "") {
                         statusMessage = "Signed in — $tier"
                         delay(400)
                         when (next) {
-                            "spotiflac" -> {
-                                navController.navigate("${Routes.SpotiflacVerify.route}?next=home")
+                            "mornye" -> {
+                                navController.navigate("${Routes.MornyeExtensions.route}?next=home")
                             }
                             "home" -> {
                                 navController.navigate(Routes.Home.route) {

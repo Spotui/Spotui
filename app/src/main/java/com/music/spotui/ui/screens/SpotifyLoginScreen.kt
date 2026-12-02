@@ -57,6 +57,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.navigation.NavController
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.metrolist.spotify.SpotifyAuth
 import com.music.spotui.R
 import com.music.spotui.data.api.SpotifySession
@@ -151,6 +155,9 @@ fun SpotifyLoginScreen(navController: NavController) {
                 cookieManager.setAcceptCookie(true)
                 cookieManager.removeAllCookies(null)
                 cookieManager.flush()
+                // Leftover storage from an earlier attempt or the player makes Spotify answer
+                // "Oops! Something went wrong" (a flow it can't match with its own state).
+                android.webkit.WebStorage.getInstance().deleteAllData()
 
                 WebView(ctx).apply {
                     webViewRef = this
@@ -169,10 +176,19 @@ fun SpotifyLoginScreen(navController: NavController) {
                     // Keep the WebView's REAL (mobile Chrome) User-Agent for login —
                     // a spoofed desktop UA on a phone trips Spotify's reCAPTCHA bot
                     // check and it wrongly returns "Incorrect email or password".
+                    // But strip the WebView markers ("; wv", "Version/4.0") so it reads as Chrome.
+                    settings.userAgentString = WebSettings.getDefaultUserAgent(ctx)
+                        .replace("; wv", "")
+                        .replace(Regex("""Version/\d+(\.\d+)* """), "")
+                    hideWebViewIdentity(settings)
+                    clearCache(true)
+                    val xrwAtStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+                    if (xrwAtStart) WebViewCompat.addDocumentStartJavaScript(this, OVERRIDE_REQUESTED_WITH_JS, setOf("https://accounts.spotify.com"))
 
                     webViewClient = object : WebViewClient() {
                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                             pageReady.set(false)
+                            if (!xrwAtStart) view?.evaluateJavascript(OVERRIDE_REQUESTED_WITH_JS, null)
                         }
                         override fun onPageFinished(view: WebView?, url: String?) {
                             pageReady.set(true)
@@ -198,6 +214,64 @@ fun SpotifyLoginScreen(navController: NavController) {
         }
     }
 }
+
+/**
+ * Besides the User-Agent, a WebView gives itself away with "X-Requested-With: <package>" on
+ * every request and an "Android WebView" brand in the Sec-CH-UA client hints. Make both match
+ * the mobile Chrome User-Agent.
+ */
+private fun hideWebViewIdentity(settings: WebSettings) {
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+        WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
+    }
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+        val chrome = Regex("Chrome/([0-9.]+)").find(settings.userAgentString)?.groupValues?.get(1) ?: "131.0.0.0"
+        val brands = listOf("Chromium", "Google Chrome").map {
+            UserAgentMetadata.BrandVersion.Builder()
+                .setBrand(it).setMajorVersion(chrome.substringBefore('.')).setFullVersion(chrome).build()
+        }
+        WebSettingsCompat.setUserAgentMetadata(
+            settings,
+            UserAgentMetadata.Builder()
+                .setBrandVersionList(brands).setFullVersion(chrome).setPlatform("Android")
+                .setPlatformVersion(android.os.Build.VERSION.RELEASE).setArchitecture("arm")
+                .setBitness(64).setMobile(true).setModel(android.os.Build.MODEL).setWow64(false)
+                .build(),
+        )
+    }
+}
+
+/**
+ * Spotify's passwordless step (/login/code/send) answers "internal_error" ("Oops! Something went
+ * wrong") when it sees "X-Requested-With: <our package>", which older WebViews add even with the
+ * allowlist emptied. WebView only adds it when the request has none, so the page's own requests
+ * set the browser-standard "XMLHttpRequest" (same-origin only: a custom header cross-origin
+ * would trigger CORS preflights).
+ */
+private val OVERRIDE_REQUESTED_WITH_JS = """
+    (function(){
+      if (window.__spotuiXrw) return; window.__spotuiXrw = true;
+      var H = 'X-Requested-With', V = 'XMLHttpRequest';
+      function same(u){ try { return new URL(u, location.href).origin === location.origin; } catch(e) { return false; } }
+      var f = window.fetch;
+      window.fetch = function(input, init){
+        var url = typeof input === 'string' ? input : (input && input.url) || String(input);
+        if (same(url)) {
+          init = Object.assign({}, init);
+          var h = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
+          if (!h.has(H)) h.set(H, V);
+          init.headers = h;
+        }
+        return f.call(this, input, init);
+      };
+      var open = XMLHttpRequest.prototype.open, send = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open = function(m, u){ this.__spotuiSame = same(u); return open.apply(this, arguments); };
+      XMLHttpRequest.prototype.send = function(){
+        if (this.__spotuiSame) try { this.setRequestHeader(H, V); } catch(e) {}
+        return send.apply(this, arguments);
+      };
+    })();
+""".trimIndent()
 
 /** Spotify sometimes computes its login <main> at ~48px tall inside WebView. */
 private fun fixSpotifyLoginLayout(webView: WebView) {

@@ -19,7 +19,7 @@ spotui builds on the work of several open-source projects:
 
 - [Meld](https://github.com/) — Spotify metadata + YouTube streaming layer
 - [Neptune](https://github.com/navneet851/spotify-clone-jetpack-compose) — the original Jetpack Compose Spotify clone this app started from
-- [SpotiFLAC](https://github.com/spotbye/SpotiFLAC) — lossless (FLAC) track resolving
+- [Mornye](https://github.com/mornyeapp/Mornye) — native extension runtime used for user-selected FLAC providers (LGPL-3.0; source pinned in `third_party/Mornye`)
 - [SimpMusic](https://github.com/maxrave-dev/SimpMusic) — crossfade / DJ-style audio filter processing
 
 ## Disclaimer

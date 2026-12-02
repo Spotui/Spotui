@@ -337,16 +337,15 @@ fun SettingsScreen(navController: NavController) {
             }
 
             Spacer(Modifier.height(12.dp))
-            SectionTitle("SpotiFLAC (experimental)")
-            val sfConnected = com.music.spotui.data.preferences.hasSpotiflacSession(context)
+            SectionTitle("Mornye")
             Text(
-                text = "Gives access to SpotiFLAC's own FLAC servers. You solve one quick check yourself — no auto-bypass. Experimental: may fail if their servers change.",
+                text = "Install and choose Mornye download extensions for FLAC playback and downloads.",
                 color = Color(0xFFB3B3B3),
                 fontSize = 12.sp,
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 6.dp),
             )
             Text(
-                text = if (sfConnected) "Re-verify SpotiFLAC" else "Set up SpotiFLAC verification",
+                text = "Manage Mornye extensions",
                 color = AppPalette,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -354,18 +353,10 @@ fun SettingsScreen(navController: NavController) {
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .clickable {
-                        navController.navigate(com.music.spotui.ui.navigation.Routes.SpotiflacVerify.route)
+                        navController.navigate(com.music.spotui.ui.navigation.Routes.MornyeExtensions.route)
                     }
                     .padding(vertical = 14.dp),
             )
-            if (sfConnected) {
-                Text(
-                    text = "Session active ✓",
-                    color = Color(0xFF00C7B7),
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(start = 4.dp),
-                )
-            }
 
             Spacer(Modifier.height(12.dp))
             SectionTitle("Soulseek (experimental)")

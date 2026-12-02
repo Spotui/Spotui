@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.util.UnstableApi
@@ -21,6 +22,8 @@ import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.notification.PlaybackService
 import com.music.spotui.ui.theme.SpotuiTheme
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -66,6 +69,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        handleMornyeCallback(intent)
+
         // Experimental Spotify web-player engine: attach its hidden WebView AFTER
         // setContent so the Compose content view doesn't replace/orphan it (an
         // orphaned WebView gets a 0×0 viewport and Spotify won't render/navigate).
@@ -78,6 +83,20 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         SongPlayer.release()
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleMornyeCallback(intent)
+    }
+
+    private fun handleMornyeCallback(intent: android.content.Intent?) {
+        intent?.data?.let { uri ->
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { com.music.spotui.lossless.MornyeExtensionHost.handleCallback(this@MainActivity, uri) }
+            }
+        }
     }
 }
 

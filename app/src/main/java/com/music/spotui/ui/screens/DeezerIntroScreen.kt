@@ -40,17 +40,9 @@ private const val DEEZER_PURPLE = 0xFFA238FF
  */
 @Composable
 fun DeezerIntroScreen(navController: NavController) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    // Skipping Deezer still advances to the SpotiFLAC step so the onboarding order
-    // (Spotify → Deezer → SpotiFLAC) holds; if SpotiFLAC is already set up, go Home.
+    // Keep the Mornye project links available as the final optional onboarding step.
     val goHome: () -> Unit = {
-        if (com.music.spotui.data.preferences.hasSpotiflacSession(context)) {
-            navController.navigate(Routes.Home.route) {
-                popUpTo(Routes.DeezerIntro.route) { inclusive = true }
-            }
-        } else {
-            navController.navigate("${Routes.SpotiflacVerify.route}?next=home")
-        }
+        navController.navigate("${Routes.MornyeExtensions.route}?next=home")
     }
 
     Box(
