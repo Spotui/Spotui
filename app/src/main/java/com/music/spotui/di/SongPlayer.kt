@@ -298,7 +298,10 @@ object SongPlayer {
         }
     }
 
-    private suspend fun startStream(song: String, streamUrl: String, appContext: Context, mimeType: String? = streamMimeType(streamUrl)) {
+    private suspend fun startStream(
+        song: String, streamUrl: String, appContext: Context,
+        mimeType: String? = streamMimeType(streamUrl), lookahead: Boolean = true,
+    ) {
         withContext(Dispatchers.Main) {
             if (currentRequest != song) return@withContext
             ensurePlayer(appContext)
@@ -313,7 +316,7 @@ object SongPlayer {
         }
         startPositionWatch()
         // Quick-start songs trigger it after their own upgrade instead.
-        if (!wantsQuickStart(song, appContext)) soulseekLookahead(appContext)
+        if (lookahead) soulseekLookahead(appContext)
     }
 
     private fun streamFailed(song: String, appContext: Context) {
@@ -326,10 +329,10 @@ object SongPlayer {
         }
     }
 
-    // Lossless lookups take ~20 s against ~4 s for YouTube, so a fresh lossless track
-    // starts on YouTube and switches over when the FLAC is ready.
+    // A Soulseek FLAC takes a minute or more, so a fresh lossless track starts on the
+    // usual source (Deezer / YouTube) and switches over when the FLAC is ready.
     private fun wantsQuickStart(song: String, ctx: Context): Boolean =
-        losslessStreaming && youtubeEnabled &&
+        losslessStreaming && soulseekOn(ctx) &&
             com.music.spotui.data.preferences.currentStreamingQuality(ctx).lossless &&
             !song.startsWith("content://") && !song.startsWith("file://") &&
             !streamCache.containsKey(song) &&
@@ -342,6 +345,23 @@ object SongPlayer {
 
     private fun soulseekKey(song: String): String =
         trackIdRegistry[song] ?: spotifyTrackIdForPlayback(song) ?: song.hashCode().toUInt().toString()
+
+    /**
+     * Fetch [song] as FLAC from Soulseek (a minute or more; blocking) and remember it
+     * as the song's stream. Null when no peer has a matching file.
+     */
+    private fun soulseekFetch(song: String, ctx: Context): String? {
+        val info = losslessTrackInfo(song)
+        if (info.title.isBlank() || info.artist.isBlank()) return null
+        val file = runCatching {
+            com.music.spotui.soulseek.SoulseekSource.flac(ctx, soulseekKey(song), info.title, info.artist, info.durationSec)
+        }.getOrNull() ?: return null
+        val url = android.net.Uri.fromFile(file).toString()
+        streamCache[song] = url
+        sourceCache[song] = "Lossless • Soulseek"
+        qualityCache[song] = "FLAC"
+        return url
+    }
 
     // One look-ahead at a time; the client moves one file at a time anyway.
     private val lookaheadLock = kotlinx.coroutines.sync.Mutex()
@@ -378,44 +398,25 @@ object SongPlayer {
     private fun isLosslessSource(song: String): Boolean =
         sourceCache[song]?.startsWith("Lossless") == true || qualityCache[song] == "FLAC"
 
-    private suspend fun quickStartThenUpgrade(song: String, ctx: Context) = kotlinx.coroutines.coroutineScope {
-        val quality = com.music.spotui.data.preferences.currentStreamingQuality(ctx)
-        val best = async { resolveStreamUrl(song, ctx, allowYouTube = false) }
-        val quick = async { resolveYtPlayback(song, quality.audioQuality, ctx) }
-        val bestFirst = kotlinx.coroutines.selects.select<Boolean> {
-            best.onAwait { true }
-            quick.onAwait { false }
-        }
-        // Lossless was ready first: play it straight away.
-        val early = if (bestFirst) best.await()?.takeIf { isLosslessSource(song) } else null
-        if (early != null) {
-            quick.cancel()
+    private suspend fun quickStartThenUpgrade(song: String, ctx: Context) {
+        // The usual chain first (Soulseek cache, Deezer, YouTube): plays within seconds.
+        val fast = resolveStreamUrl(song, ctx)
+        if (currentRequest != song) return
+        if (fast != null) {
             currentSource = sourceCache[song] ?: currentSource
             currentQuality = qualityCache[song].orEmpty()
-            startStream(song, early, ctx, streamMimeType(early, sourceCache[song].orEmpty()))
-            return@coroutineScope
+            startStream(song, fast, ctx, streamMimeType(fast, sourceCache[song].orEmpty()), lookahead = false)
+            // Already lossless (cached Soulseek FLAC, Deezer HiFi): nothing to upgrade.
+            if (isLosslessSource(song)) { soulseekLookahead(ctx); return }
         }
-        val fast = quick.await()
-        if (currentRequest != song) return@coroutineScope
-        if (fast != null) {
-            currentSource = "YouTube"
-            currentQuality = ytQualityLabel(fast)
-            startStream(song, fast.streamUrl, ctx)
-        }
-        val better = best.await()
+        val better = withContext(Dispatchers.IO) { soulseekFetch(song, ctx) }
         // This song's lookup is done; use the time left for the next one.
         soulseekLookahead(ctx)
-        if (currentRequest != song) return@coroutineScope
+        if (currentRequest != song) return
         when {
-            better != null && isLosslessSource(song) && fast != null -> swapToLossless(song, better)
-            better != null && fast == null -> startStream(song, better, ctx, streamMimeType(better, sourceCache[song].orEmpty()))
+            better != null && fast != null -> swapToLossless(song, better)
+            better != null -> startStream(song, better, ctx, streamMimeType(better, sourceCache[song].orEmpty()), lookahead = false)
             fast == null -> streamFailed(song, ctx)
-            else -> {
-                // No lossless copy: remember the YouTube stream so a replay starts at once.
-                streamCache[song] = fast.streamUrl
-                sourceCache[song] = "YouTube"
-                qualityCache[song] = ytQualityLabel(fast)
-            }
         }
     }
 
@@ -628,7 +629,6 @@ object SongPlayer {
         song: String,
         appContext: Context,
         forPlayback: Boolean = false,
-        allowYouTube: Boolean = true,
     ): String? {
         // Imported local files: the play query IS the file's content:// / file:// URI.
         // ExoPlayer plays it directly (FLAC/MP3/WAV/… via its built-in extractors).
@@ -671,6 +671,15 @@ object SongPlayer {
             }
             return android.net.Uri.fromFile(java.io.File(path)).toString()
         }
+        // A Soulseek FLAC fetched earlier (look-ahead or a past play) starts right away.
+        if (soulseekOn(appContext) && com.music.spotui.data.preferences.currentStreamingQuality(appContext).lossless) {
+            com.music.spotui.soulseek.SoulseekSource.cached(appContext, soulseekKey(song))?.let { file ->
+                if (forPlayback) { currentSource = "Lossless • Soulseek"; currentQuality = "FLAC" }
+                sourceCache[song] = "Lossless • Soulseek"
+                qualityCache[song] = "FLAC"
+                return android.net.Uri.fromFile(file).toString()
+            }
+        }
         streamCache[song]?.let { cachedUrl ->
             // Source choices take effect immediately; never let a URL cached under the
             // previous choice silently keep using that provider.
@@ -696,15 +705,6 @@ object SongPlayer {
         // Quality for the current network (Wi-Fi vs cellular), from Settings.
         val quality = com.music.spotui.data.preferences.currentStreamingQuality(appContext)
 
-        // A Soulseek FLAC fetched earlier (look-ahead or a past play) starts right away.
-        if (soulseekOn(appContext) && quality.lossless) {
-            com.music.spotui.soulseek.SoulseekSource.cached(appContext, soulseekKey(song))?.let { file ->
-                if (forPlayback) { currentSource = "Lossless • Soulseek"; currentQuality = "FLAC" }
-                sourceCache[song] = "Lossless • Soulseek"
-                qualityCache[song] = "FLAC"
-                return android.net.Uri.fromFile(file).toString()
-            }
-        }
 
         // Deezer — preferred, but when Lossless is selected a FREE Deezer account only
         // yields MP3. In that case we HOLD the MP3 as a fallback and try the real FLAC
@@ -740,25 +740,6 @@ object SongPlayer {
             }
         }
 
-        // Soulseek (P2P) when the lossless servers have nothing. A peer can take a
-        // minute, so only for the background upgrade, while another stream plays.
-        if (soulseekOn(appContext) && !allowYouTube && quality.lossless) {
-            val info = losslessTrackInfo(song)
-            val key = soulseekKey(song)
-            if (info.title.isNotBlank() && info.artist.isNotBlank()) {
-                val file = runCatching {
-                    com.music.spotui.soulseek.SoulseekSource.flac(appContext, key, info.title, info.artist, info.durationSec)
-                }.getOrNull()
-                if (file != null) {
-                    val url = android.net.Uri.fromFile(file).toString()
-                    streamCache[song] = url
-                    sourceCache[song] = "Lossless • Soulseek"
-                    qualityCache[song] = "FLAC"
-                    return url
-                }
-            }
-        }
-
         fun useHeldDeezer(r: com.music.spotui.deezer.DeezerSource.Result.Success): String {
             Log.d(TAG, "using Deezer MP3 fallback for: $song")
             if (forPlayback) { currentSource = "Deezer"; currentQuality = r.qualityLabel }
@@ -769,7 +750,7 @@ object SongPlayer {
         }
         // Deezer MP3 320 (held above) before YouTube; MP3 128 only if YouTube fails.
         heldDeezer?.takeIf { !it.lowBitrate }?.let { return useHeldDeezer(it) }
-        if (!youtubeEnabled || !allowYouTube) {
+        if (!youtubeEnabled) {
             if (!youtubeEnabled) Log.w(TAG, "YouTube fallback disabled — no stream for: $song")
             return heldDeezer?.let(::useHeldDeezer)
         }
