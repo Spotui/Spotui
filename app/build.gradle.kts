@@ -2,7 +2,7 @@ import java.util.Properties
 
 val mornyeRuntimeDir = rootProject.file("third_party/Mornye")
 val mornyeRustAbis = providers.environmentVariable("MORNYE_RUST_ANDROID_ABIS")
-    .orElse("arm64-v8a,armeabi-v7a")
+    .orElse("arm64-v8a")
     .get()
 
 plugins {
