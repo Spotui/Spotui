@@ -14,7 +14,6 @@ import com.metrolist.innertube.YouTube
 import com.metrolist.innertube.models.YouTubeClient
 import com.metrolist.innertube.models.YouTubeClient.Companion.ANDROID_VR_1_43_32
 import com.metrolist.innertube.models.YouTubeClient.Companion.ANDROID_VR_1_65_10
-import com.metrolist.innertube.models.YouTubeClient.Companion.ANDROID_MUSIC
 import com.metrolist.innertube.models.YouTubeClient.Companion.IOS
 import com.metrolist.innertube.models.YouTubeClient.Companion.IOS_RECENT
 import com.metrolist.innertube.models.YouTubeClient.Companion.MOBILE
@@ -47,14 +46,14 @@ object YTPlayerUtils {
 
     private val poTokenGenerator = PoTokenGenerator()
 
-    // BitChord's fast path: current native YouTube Music returns direct URLs
-    // without cookies, PoTokens, player JavaScript, or signature deciphering.
-    private val MAIN_CLIENT: YouTubeClient = ANDROID_MUSIC
+    // Android VR returns direct URLs without cookies, PoTokens, player JavaScript or
+    // signature deciphering. ANDROID_MUSIC now always answers LOGIN_REQUIRED, which
+    // sent every song down the slow restricted path and ran out the time budget.
+    private val MAIN_CLIENT: YouTubeClient = ANDROID_VR_1_65_10
 
     private val STREAM_FALLBACK_CLIENTS: Array<YouTubeClient> = arrayOf(
-        TVHTML5,
-        ANDROID_VR_1_65_10,
         ANDROID_VR_1_43_32,
+        TVHTML5,
         IOS,
         IOS_RECENT,
         MOBILE,
@@ -98,8 +97,9 @@ object YTPlayerUtils {
         Timber.tag(TAG).d("Authentication status: ${if (isLoggedIn) "LOGGED_IN" else "ANONYMOUS"}")
 
         // Get signature timestamp (same as before for normal content)
-        val signatureTimestamp = getSignatureTimestampOrNull(videoId)
-        Timber.tag(logTag).d("Signature timestamp: ${signatureTimestamp.timestamp}")
+        // Loads YouTube's player JS (blocking, so timeouts can't cut it short):
+        // only for the clients that send it.
+        val signatureTimestamp by lazy { getSignatureTimestampOrNull(videoId) }
 
         // Generate PoToken only for a web client. The native fast path does not
         // use one and must remain anonymous.
@@ -135,7 +135,7 @@ object YTPlayerUtils {
             videoId,
             playlistId,
             MAIN_CLIENT,
-            signatureTimestamp.timestamp,
+            if (MAIN_CLIENT.useSignatureTimestamp) signatureTimestamp.timestamp else null,
             poToken?.playerRequestPoToken,
             authenticated = false,
         ).getOrNull()
@@ -147,7 +147,7 @@ object YTPlayerUtils {
                     videoId,
                     playlistId,
                     candidate,
-                    signatureTimestamp.timestamp.takeIf { candidate.useSignatureTimestamp },
+                    if (candidate.useSignatureTimestamp) signatureTimestamp.timestamp else null,
                     authenticated = false,
                 ).getOrNull()
                 if (response != null) {
@@ -244,7 +244,7 @@ object YTPlayerUtils {
             isPrivateTrack -> STREAM_FALLBACK_CLIENTS.indexOf(TVHTML5).coerceAtLeast(0)
             isAgeRestricted -> 0
             skipMainClient -> 0  // MAIN_CLIENT streams unplayable without PoToken
-            // Use the already-fetched ANDROID_MUSIC response first.
+            // Use the already-fetched MAIN_CLIENT response first.
             else -> -1
         }
 
@@ -276,7 +276,7 @@ object YTPlayerUtils {
                 // Only pass poToken for clients that support it
                 val clientPoToken = if (client.useWebPoTokens) poToken?.playerRequestPoToken else null
                 // Skip signature timestamp for age-restricted (faster), use it for normal content
-                val clientSigTimestamp = if (wasOriginallyAgeRestricted) null else signatureTimestamp.timestamp
+                val clientSigTimestamp = if (wasOriginallyAgeRestricted || !client.useSignatureTimestamp) null else signatureTimestamp.timestamp
                 streamPlayerResponse =
                     YouTube.player(
                         videoId,
