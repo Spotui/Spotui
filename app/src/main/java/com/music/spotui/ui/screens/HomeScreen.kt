@@ -232,6 +232,7 @@ private fun HomeHeaderRow(navController: NavController) {
             HomePill("Music", selected = true) {}
             HomePill("Local files") { navController.navigate(Routes.LocalFiles.route) }
             HomePill("History") { navController.navigate(Routes.History.route) }
+            HomePill("Wrapped") { navController.navigate(Routes.Wrapped.route) }
         }
         Box(Modifier.padding(end = 16.dp)) { UpdateButton() }
     }

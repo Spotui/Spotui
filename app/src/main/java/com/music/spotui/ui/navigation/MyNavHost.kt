@@ -158,6 +158,15 @@ fun MyNavHost(
             SettingsScreen(navHostController)
         }
 
+        composable(Routes.Wrapped.route) {
+            // Full-screen story: no bottom bar or mini player over it.
+            LaunchedEffect(Unit) {
+                bottomBarState.value = false
+                bottomBarPlayerState.value = false
+            }
+            com.music.spotui.ui.screens.WrappedScreen(navHostController)
+        }
+
         composable(Routes.History.route){
             LaunchedEffect(playerState) {
                 bottomBarState.value = true
