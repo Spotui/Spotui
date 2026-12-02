@@ -355,7 +355,9 @@ fun SettingsScreen(navController: NavController) {
                 LaunchedEffect(Unit) {
                     while (true) {
                         val account = com.music.spotui.soulseek.SoulseekClient.loggedInAs
+                        val drops = com.music.spotui.soulseek.SoulseekClient.drops
                         slskStatus = (if (account != null) "Connected as $account" else "Not connected") +
+                            (if (drops > 0) " · connection dropped $drops×" else "") +
                             "\nLast: " + com.music.spotui.soulseek.SoulseekSource.lastStatus
                         kotlinx.coroutines.delay(2_000)
                     }

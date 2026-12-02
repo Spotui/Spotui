@@ -55,6 +55,7 @@ object SoulseekClient {
     private const val S_CONNECT_TO_PEER = 18
     private const val S_FILE_SEARCH = 26
     private const val S_CANT_CONNECT = 1001
+    private const val S_RELOGGED = 41
 
     // Peer-init codes
     private const val PI_PIERCE = 0
@@ -107,6 +108,16 @@ object SoulseekClient {
     /** Logged-in account name, or null. */
     val loggedInAs: String? get() = username.takeIf { loggedIn }
 
+    // The server can drop the connection between a search and the transfer; searches
+    // and downloads then log back in with these instead of failing "not logged in".
+    @Volatile private var credentials: Pair<String, String>? = null
+
+    /** Times the server connection dropped unexpectedly (shown in Settings). */
+    @Volatile var drops = 0
+        private set
+
+    private fun relogin(): Boolean = credentials?.let { (u, p) -> ensureLoggedIn(u, p) } ?: false
+
     // ── Public API ───────────────────────────────────────────────────────────
 
     /** Connect + log in (idempotent). Returns true on success. Blocking. */
@@ -135,6 +146,7 @@ object SoulseekClient {
                 ?: false.also { if (lastError == null) lastError = "no reply from the Soulseek server" }
             if (ok) {
                 loggedIn = true
+                credentials = user to password
                 sendSetWaitPort(LISTEN_PORT)
                 startListener()
                 Log.d(TAG, "logged in as $user")
@@ -157,7 +169,7 @@ object SoulseekClient {
      * a query that already found good peers), or after [windowMs] at the latest.
      */
     fun search(query: String, windowMs: Long = 6_000, enoughFlac: Int = 4): List<SlskFile> {
-        if (!loggedIn) return emptyList()
+        if (!loggedIn && !relogin()) return emptyList()
         val token = nextToken()
         val bucket = CopyOnWriteArrayList<SlskFile>()
         searchResults[token] = bucket
@@ -202,7 +214,7 @@ object SoulseekClient {
         cancelled: () -> Boolean,
     ): Boolean {
         if (cancelled()) { lastError = "cancelled"; return false }
-        if (!loggedIn) { lastError = "not logged in"; return false }
+        if (!loggedIn && !relogin()) { lastError = "not logged in (${lastError ?: "reconnect failed"})"; return false }
         lastError = null
         val state = DownloadState(file.username, file.filename, expectedSize = file.size, outFile = outFile)
         state.onProgress = onProgress
@@ -289,6 +301,7 @@ object SoulseekClient {
                         addrWaiters[user]?.offer(ip to port)
                     }
                     S_CONNECT_TO_PEER -> handleConnectToPeer(r)
+                    S_RELOGGED -> lastError = "this Soulseek account logged in elsewhere"
                     else -> { /* ignore the many messages we don't need */ }
                 }
             }
@@ -296,6 +309,8 @@ object SoulseekClient {
             Log.d(TAG, "server loop ended: ${e.message}")
         } finally {
             loginOk.offer(false)
+            if (loggedIn && lastError == null) lastError = "server closed the connection"
+            if (loggedIn) { drops++; Log.w(TAG, "server connection lost: $lastError") }
             loggedIn = false
         }
     }
