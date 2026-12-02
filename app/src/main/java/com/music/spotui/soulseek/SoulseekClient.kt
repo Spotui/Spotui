@@ -97,6 +97,8 @@ object SoulseekClient {
         @Volatile var done: Boolean = false,
         @Volatile var ok: Boolean = false,
         @Volatile var onProgress: ((Long, Long) -> Unit)? = null,
+        @Volatile var lastBytesAt: Long = 0,
+        @Volatile var socket: Socket? = null,
     )
 
     @Volatile var lastError: String? = null
@@ -198,7 +200,11 @@ object SoulseekClient {
             // The peer's TransferRequest / the file transfer are handled by the read
             // loops, which push completion into state.events.
             val deadline = System.currentTimeMillis() + timeoutMs
-            while (!state.done && System.currentTimeMillis() < deadline) {
+            // Past the deadline, keep going (up to 2 min) while bytes still arrive: a slow
+            // peer was cut off at 28.9 of 29 MB and the nearly finished file thrown away.
+            fun waiting(now: Long) = now < deadline ||
+                (now < deadline + 120_000 && now - state.lastBytesAt < 15_000)
+            while (!state.done && waiting(System.currentTimeMillis())) {
                 val ev = state.events.poll(2, TimeUnit.SECONDS) ?: continue
                 when (ev) {
                     "denied", "failed" -> { state.done = true; state.ok = false }
@@ -211,6 +217,8 @@ object SoulseekClient {
             Log.e(TAG, "download failed", e)
             return false
         } finally {
+            // An abandoned transfer must stop writing: the next peer reuses outFile.
+            if (!state.done) runCatching { state.socket?.close() }
             if (activeDownload === state) activeDownload = null
         }
     }
@@ -495,6 +503,7 @@ object SoulseekClient {
     private fun fileConnectionLoop(s: Socket, pierceToken: Int = 0, din: DataInputStream? = null) {
         val dl = activeDownload ?: run { runCatching { s.close() }; return }
         val input = din ?: DataInputStream(s.getInputStream())
+        dl.socket = s
         try {
             // FileTransferInit: raw uint32 token identifying the transfer.
             val token = readRawInt(input)
@@ -517,6 +526,7 @@ object SoulseekClient {
                     if (n < 0) break
                     fileOut.write(buf, 0, n)
                     received += n
+                    dl.lastBytesAt = System.currentTimeMillis()
                     // Throttle progress callbacks to ~every 256 KB.
                     if (received - lastNotified >= 256 * 1024) {
                         lastNotified = received
