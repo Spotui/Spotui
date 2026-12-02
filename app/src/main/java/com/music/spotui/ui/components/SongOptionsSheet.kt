@@ -178,6 +178,23 @@ fun SongOptionsSheet(
                     }
                 }
             }
+            // Soulseek-only FLAC download, also replacing an existing lossy download.
+            val isFlacDownload = downloaded && com.music.spotui.data.preferences
+                .downloadedPathForQuery(context, song.url)?.endsWith(".flac") == true
+            if (!isFlacDownload && !downloadingNow) {
+                SongMenuRow(
+                    icon = ImageVector.vectorResource(R.drawable.ic_download),
+                    label = if (downloaded) "Replace with FLAC (Soulseek)" else "Download FLAC (Soulseek)",
+                    iconTint = Color.White,
+                ) {
+                    downloadingNow = true
+                    android.widget.Toast.makeText(context, "Searching Soulseek — this can take a few minutes", android.widget.Toast.LENGTH_SHORT).show()
+                    com.music.spotui.di.Downloads.downloadSong(song, context, soulseekOnly = true) { ok ->
+                        downloadingNow = false
+                        if (ok) downloaded = true
+                    }
+                }
+            }
             if (downloaded) {
                 SongMenuRow(
                     icon = ImageVector.vectorResource(R.drawable.ic_download),

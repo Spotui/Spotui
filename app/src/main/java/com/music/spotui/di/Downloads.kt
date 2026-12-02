@@ -185,12 +185,14 @@ object Downloads {
     fun downloadSong(
         song: com.music.spotui.data.entity.SongsModel,
         context: Context,
+        // Soulseek FLAC or nothing; also replaces an existing (e.g. m4a) download.
+        soulseekOnly: Boolean = false,
         onComplete: (Boolean) -> Unit = {},
     ) {
         val appContext = context.applicationContext
         val query = song.url
         if (query.isBlank() ||
-            com.music.spotui.data.preferences.isDownloaded(appContext, song.id.toString()) ||
+            (!soulseekOnly && com.music.spotui.data.preferences.isDownloaded(appContext, song.id.toString())) ||
             !downloading.add(query)
         ) return
         downloadingSongs[query] = song
@@ -198,7 +200,13 @@ object Downloads {
         onDownloadsChanged?.invoke()
         lastDownloadError = null
         jobs[query] = scope.launch {
-            val ok = runCatching { downloadSlots.withPermit { downloadToFile(song, appContext) } }
+            val ok = runCatching { downloadSlots.withPermit {
+                if (soulseekOnly) {
+                    downloadFromSoulseek(song, appContext).also {
+                        if (!it) lastDownloadError = "No matching FLAC found on Soulseek"
+                    }
+                } else downloadToFile(song, appContext)
+            } }
                 .onFailure { if (it !is kotlinx.coroutines.CancellationException) lastDownloadError = it.message ?: "Unexpected error" }
                 .getOrDefault(false)
             jobs.remove(query)
@@ -238,26 +246,11 @@ object Downloads {
                 }
             }
         }
-        // Lossless FLAC from Soulseek, sharing playback's cache (same key as SongPlayer.soulseekKey).
+        // Lossless FLAC from Soulseek before any lossy fallback.
         if (dlQuality.lossless && SongPlayer.soulseekEnabled &&
-            com.music.spotui.data.preferences.isSoulseekEnabled(appContext) &&
-            song.title.isNotBlank() && song.singer.isNotBlank()
+            com.music.spotui.data.preferences.isSoulseekEnabled(appContext)
         ) {
-            val key = song.spotifyTrackId.ifBlank { song.url.hashCode().toUInt().toString() }
-            val flac = runCatching {
-                com.music.spotui.soulseek.SoulseekSource.flac(
-                    appContext, key, song.title, song.singer.substringBefore(",").trim(), song.durationMs / 1000,
-                )
-            }.getOrNull()
-            if (flac != null) {
-                val dir = java.io.File(appContext.filesDir, "downloads").apply { mkdirs() }
-                val outFile = java.io.File(dir, "${song.id}.flac")
-                if (runCatching { flac.copyTo(outFile, overwrite = true) }.isSuccess) {
-                    com.music.spotui.data.preferences.addDownload(appContext, song, outFile.absolutePath)
-                    Log.d(TAG, "lossless downloaded (Soulseek): ${song.title}")
-                    return true
-                }
-            }
+            if (downloadFromSoulseek(song, appContext)) return true
             Log.d(TAG, "no Soulseek FLAC, falling back for: ${song.title}")
         }
         // Deezer MP3 (held above) before a YouTube m4a, except MP3 128 at High,
@@ -293,6 +286,31 @@ object Downloads {
             return false
         }
         com.music.spotui.data.preferences.addDownload(appContext, song, outFile.absolutePath)
+        return true
+    }
+
+    /**
+     * Save the track as FLAC from Soulseek (sharing playback's cache: same key as
+     * SongPlayer.soulseekKey), replacing any earlier download of it. Blocking.
+     */
+    private fun downloadFromSoulseek(song: com.music.spotui.data.entity.SongsModel, appContext: Context): Boolean {
+        if (song.title.isBlank() || song.singer.isBlank()) return false
+        val key = song.spotifyTrackId.ifBlank { song.url.hashCode().toUInt().toString() }
+        val flac = runCatching {
+            com.music.spotui.soulseek.SoulseekSource.flac(
+                appContext, key, song.title, song.singer.substringBefore(",").trim(), song.durationMs / 1000,
+            )
+        }.getOrNull() ?: return false
+        val dir = java.io.File(appContext.filesDir, "downloads").apply { mkdirs() }
+        val outFile = java.io.File(dir, "${song.id}.flac")
+        if (runCatching { flac.copyTo(outFile, overwrite = true) }.isFailure) {
+            lastDownloadError = "Couldn't save file"
+            return false
+        }
+        val old = com.music.spotui.data.preferences.downloadedPathForQuery(appContext, song.url)
+        com.music.spotui.data.preferences.addDownload(appContext, song, outFile.absolutePath)
+        if (old != null && old != outFile.absolutePath) runCatching { java.io.File(old).delete() }
+        Log.d(TAG, "lossless downloaded (Soulseek): ${song.title}")
         return true
     }
 
