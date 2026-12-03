@@ -167,6 +167,8 @@ fun HomeFeedContent(navController: NavController, feed: HomeFeedModel) {
                 HomeShortcutGrid(navController, section.items.take(8))
             }
         }
+        // Like Spotify's Home in December: "Your 2026 Wrapped" under the shortcuts.
+        if (isWrappedSeason()) item { WrappedHomeSection(navController) }
         items(carousels.size) { i ->
             HomeFeedSection(navController, carousels[i])
         }

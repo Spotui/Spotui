@@ -202,7 +202,7 @@ private fun WrappedLoader(onClose: () -> Unit, content: @Composable (WrappedStat
 }
 
 private suspend fun loadStats(context: Context): WrappedStats {
-    val year = Calendar.getInstance().get(Calendar.YEAR)
+    val year = wrappedYear()
     // Wrapped covers the year: Spotify's long-term range is about the last 12 months.
     val top = Spotify.userTopContent("LONG_TERM").getOrThrow().takeIf { it.tracks.isNotEmpty() }
         ?: Spotify.userTopContent("MID_TERM").getOrThrow()
@@ -1117,50 +1117,12 @@ fun WrappedHubScreen(navController: NavController) {
     WrappedLoader(onClose = { navController.navigateUp() }) { s ->
         LazyColumn(Modifier.fillMaxSize().background(Ink).statusBarsPadding(), contentPadding = PaddingValues(bottom = 150.dp)) {
             item {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White,
-                        modifier = Modifier.size(26.dp).clickable { navController.navigateUp() },
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Box(Modifier.size(56.dp).clip(RoundedCornerShape(4.dp))) {
-                        StoryBackdrop(Backdrop.WAVES, null)
-                        Headline("${s.year}", Lime, Modifier.align(Alignment.Center), 16.sp)
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column {
-                        Text("Explore more", color = Color(0xFFB3B3B3), fontFamily = SpotifyMix, fontSize = 14.sp)
-                        Text("Your ${s.year} Wrapped", color = Color.White, fontFamily = SpotifyMix, fontWeight = FontWeight.Bold, fontSize = 24.sp)
-                    }
-                }
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White,
+                    modifier = Modifier.padding(16.dp).size(26.dp).clickable { navController.navigateUp() },
+                )
             }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    item {
-                        HubCard(Backdrop.WAVES, "Replay your Wrapped.", { navController.navigate(com.music.spotui.ui.navigation.Routes.WrappedStory.route) }) {
-                            Headline("Your\nStories", Lavender, Modifier.align(Alignment.Center), 30.sp)
-                        }
-                    }
-                    item {
-                        HubCard(Backdrop.SWIRL, "The songs you played most this year.", { navController.navigate(wrappedListRoute("songs")) }) {
-                            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Headline("Your Top Songs", Salmon, size = 22.sp)
-                                Headline("${s.year}", Color(0xFF111111), size = 58.sp)
-                            }
-                        }
-                    }
-                    item {
-                        HubCard(Backdrop.GLOW_PURPLE, "The artists you played most this year.", { navController.navigate(wrappedListRoute("artists")) }) {
-                            Headline("Your Top\nArtists", Lavender, Modifier.align(Alignment.Center), 28.sp)
-                        }
-                    }
-                    item {
-                        HubCard(Backdrop.CAPSULE, "Get more highlights.", { navController.navigate(wrappedListRoute("feed")) }) {
-                            Headline("Your Feed", Salmon, Modifier.align(Alignment.Center), 30.sp)
-                        }
-                    }
-                }
-            }
+            item { WrappedHomeSection(navController, s.year) }
             item { HubSection("Your top songs") { navController.navigate(wrappedListRoute("songs")) } }
             itemsIndexed(s.tracks.take(5)) { i, t -> SongRow(i, t) { playFrom(s.tracks, i, playerViewModel, context) } }
             item { HubSection("Your top artists") { navController.navigate(wrappedListRoute("artists")) } }
@@ -1179,6 +1141,65 @@ fun WrappedHubScreen(navController: NavController) {
                             Text(a.name, color = Color.White, fontFamily = SpotifyMix, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** Wrapped season, when Home shows the section: December, and January for the year before. */
+fun isWrappedSeason(): Boolean = Calendar.getInstance().get(Calendar.MONTH).let { it == Calendar.DECEMBER || it == Calendar.JANUARY }
+
+/** The year Wrapped covers: in January it is still last year's. */
+fun wrappedYear(): Int = Calendar.getInstance().let { c ->
+    if (c.get(Calendar.MONTH) == Calendar.JANUARY) c.get(Calendar.YEAR) - 1 else c.get(Calendar.YEAR)
+}
+
+/**
+ * Spotify Home's "Your 2026 Wrapped" section: the 2026 tile, "Explore more" and the
+ * row of Your Stories / Top Songs / Top Artists / Feed cards. On Home and the hub.
+ */
+@Composable
+fun WrappedHomeSection(navController: NavController, year: Int = wrappedYear()) {
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clickable { navController.navigate(com.music.spotui.ui.navigation.Routes.Wrapped.route) }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(4.dp))) {
+                StoryBackdrop(Backdrop.WAVES, null)
+                Headline("$year", Lime, Modifier.align(Alignment.Center), 16.sp)
+            }
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text("Explore more", color = Color(0xFFB3B3B3), fontFamily = SpotifyMix, fontSize = 14.sp)
+                Text("Your $year Wrapped", color = Color.White, fontFamily = SpotifyMix, fontWeight = FontWeight.Bold, fontSize = 24.sp)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            item {
+                HubCard(Backdrop.WAVES, "Replay your Wrapped.", { navController.navigate(com.music.spotui.ui.navigation.Routes.WrappedStory.route) }) {
+                    Headline("Your\nStories", Lavender, Modifier.align(Alignment.Center), 30.sp)
+                }
+            }
+            item {
+                HubCard(Backdrop.SWIRL, "The songs you played most this year.", { navController.navigate(wrappedListRoute("songs")) }) {
+                    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Headline("Your Top Songs", Salmon, size = 22.sp)
+                        Headline("$year", Color(0xFF111111), size = 58.sp)
+                    }
+                }
+            }
+            item {
+                HubCard(Backdrop.GLOW_PURPLE, "The artists you played most this year.", { navController.navigate(wrappedListRoute("artists")) }) {
+                    Headline("Your Top\nArtists", Lavender, Modifier.align(Alignment.Center), 28.sp)
+                }
+            }
+            item {
+                HubCard(Backdrop.CAPSULE, "Get more highlights.", { navController.navigate(wrappedListRoute("feed")) }) {
+                    Headline("Your Feed", Salmon, Modifier.align(Alignment.Center), 30.sp)
                 }
             }
         }
