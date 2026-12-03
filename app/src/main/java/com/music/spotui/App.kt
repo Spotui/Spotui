@@ -3,6 +3,7 @@ package com.music.spotui
 import android.annotation.SuppressLint
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -12,6 +13,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.music.spotui.ui.components.WinterOverlay
+import com.music.spotui.ui.components.isWinter
 import com.music.spotui.ui.navigation.MainBottomNavigation
 import com.music.spotui.ui.navigation.MyNavHost
 import com.music.spotui.ui.navigation.Routes
@@ -42,13 +45,17 @@ fun App() {
         }
     }
 
-    Scaffold(
-        modifier = Modifier,
-        bottomBar = {
-            MainBottomNavigation(navController = navController, bottomBarState = bottomBarState, bottomBarPlayerState)
+    Box {
+        Scaffold(
+            modifier = Modifier,
+            bottomBar = {
+                MainBottomNavigation(navController = navController, bottomBarState = bottomBarState, bottomBarPlayerState)
+            }
+        ) {
+            MyNavHost(navHostController = navController, bottomBarState = bottomBarState, bottomBarPlayerState)
         }
-    ) {
-        MyNavHost(navHostController = navController, bottomBarState = bottomBarState, bottomBarPlayerState)
+        // Winter on Home: snow at the top, frost over the bottom bar.
+        if (navBackStackEntry?.destination?.route == Routes.Home.route && isWinter()) WinterOverlay()
     }
 }
 
