@@ -149,3 +149,13 @@ fun currentStreamingQuality(c: Context): StreamQuality {
     val isMetered = cm?.isActiveNetworkMetered ?: false
     return if (isMetered) getCellularQuality(c) else getWifiQuality(c)
 }
+
+private const val KEY_CHRISTMAS = "christmas_theme"
+
+/** Winter snow and frost on Home (Settings › Appearance). On by default. */
+fun isChristmasThemeEnabled(c: Context): Boolean =
+    c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean(KEY_CHRISTMAS, true)
+
+fun setChristmasThemeEnabled(c: Context, enabled: Boolean) {
+    c.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean(KEY_CHRISTMAS, enabled).apply()
+}

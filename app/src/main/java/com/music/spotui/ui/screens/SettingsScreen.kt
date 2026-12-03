@@ -371,6 +371,18 @@ fun SettingsScreen(navController: NavController) {
             }
 
             Spacer(Modifier.height(12.dp))
+            SectionTitle("Appearance")
+            var christmas by remember { mutableStateOf(com.music.spotui.data.preferences.isChristmasThemeEnabled(context)) }
+            SettingsSwitchRow(
+                title = "Christmas theme",
+                subtitle = "Snowflakes and frost on Home in winter (December to February).",
+                checked = christmas,
+            ) {
+                christmas = it
+                com.music.spotui.data.preferences.setChristmasThemeEnabled(context, it)
+            }
+
+            Spacer(Modifier.height(12.dp))
             SectionTitle("Account")
             Text(
                 text = "Log out",
