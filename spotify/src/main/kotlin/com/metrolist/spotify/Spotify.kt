@@ -1219,10 +1219,18 @@ object Spotify {
      * [timeRange]: SHORT_TERM, MID_TERM or LONG_TERM. No genres or popularity:
      * see [artistsByIds] / [tracksByIds].
      */
+    data class TopContent(
+        val artists: List<SpotifyArtist>,
+        val tracks: List<SpotifyTrack>,
+        /** How many artists / tracks the account played in the period (not just the top). */
+        val artistTotal: Int,
+        val trackTotal: Int,
+    )
+
     suspend fun userTopContent(
         timeRange: String,
         limit: Int = 50,
-    ): Result<Pair<List<SpotifyArtist>, List<SpotifyTrack>>> = runCatching {
+    ): Result<TopContent> = runCatching {
         val input = buildJsonObject {
             put("offset", 0); put("limit", limit); put("sortBy", "AFFINITY"); put("timeRange", timeRange)
         }
@@ -1237,8 +1245,11 @@ object Spotify {
             ?.mapNotNull { (it as? JsonObject)?.obj("data") }
             ?.filter { (it.str("__typename") ?: type) == type }
             .orEmpty()
-        items("topArtists", "Artist").map(::parseGqlSearchArtist) to
-            items("topTracks", "Track").map { parseGqlTrack(it) }
+        val artists = items("topArtists", "Artist").map(::parseGqlSearchArtist)
+        val tracks = items("topTracks", "Track").map { parseGqlTrack(it) }
+        fun total(key: String, fallback: Int) =
+            profile?.obj(key)?.get("totalCount")?.jsonPrimitive?.intOrNull ?: fallback
+        TopContent(artists, tracks, total("topArtists", artists.size), total("topTracks", tracks.size))
     }
 
     /** Full artists (with genres) for up to 50 ids. */

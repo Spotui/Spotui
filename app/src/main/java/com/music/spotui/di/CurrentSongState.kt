@@ -78,6 +78,7 @@ class CurrentSongState @Inject constructor() {
     // Original queue order, kept while shuffle is on so turning it off restores
     // the list instead of leaving it permanently scrambled.
     private var unshuffledQueue: List<SongsModel>? = null
+    private var lastYearPlayKey: String? = null
 
     /**
      * Toggling shuffle reorders the queue ONCE: the current track stays where it
@@ -176,6 +177,14 @@ class CurrentSongState @Inject constructor() {
                     image = coverUri,
                 ),
             )
+            // Wrapped's yearly counts; a resumed or re-selected song isn't a new play.
+            val playKey = "$songId"
+            if (playKey != lastYearPlayKey) {
+                lastYearPlayKey = playKey
+                com.music.spotui.data.preferences.recordYearPlay(
+                    com.music.spotui.MyApplication.instance, title, singer, coverUri,
+                )
+            }
         }
     }
 }

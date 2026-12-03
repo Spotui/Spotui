@@ -1615,7 +1615,11 @@ object SongPlayer {
                         val pos = withContext(Dispatchers.Main) {
                             if (p.isPlaying) p.currentPosition else -1L
                         }
-                        if (pos > 0) com.music.spotui.data.preferences.saveLastPosition(ctx, pos)
+                        if (pos > 0) {
+                            com.music.spotui.data.preferences.saveLastPosition(ctx, pos)
+                            // ~3 s since the last tick (12 × 250 ms), for Wrapped's minutes.
+                            com.music.spotui.data.preferences.addYearListenedMs(ctx, 3_000)
+                        }
                     }
                 }
                 if (isCrossfading) continue
