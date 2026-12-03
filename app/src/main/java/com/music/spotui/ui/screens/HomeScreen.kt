@@ -230,9 +230,9 @@ private fun HomeHeaderRow(navController: NavController) {
         ) {
             // Home is the music view, so "Music" is the selected (green) pill.
             HomePill("Music", selected = true) {}
+            HomePill("Wrapped") { navController.navigate(Routes.Wrapped.route) }
             HomePill("Local files") { navController.navigate(Routes.LocalFiles.route) }
             HomePill("History") { navController.navigate(Routes.History.route) }
-            HomePill("Wrapped") { navController.navigate(Routes.Wrapped.route) }
         }
         Box(Modifier.padding(end = 16.dp)) { UpdateButton() }
     }
