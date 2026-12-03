@@ -159,12 +159,28 @@ fun MyNavHost(
         }
 
         composable(Routes.Wrapped.route) {
+            LaunchedEffect(playerState) {
+                bottomBarState.value = true
+                bottomBarPlayerState.value = playerState != ""
+            }
+            com.music.spotui.ui.screens.WrappedHubScreen(navHostController)
+        }
+
+        composable(Routes.WrappedStory.route) {
             // Full-screen story: no bottom bar or mini player over it.
             LaunchedEffect(Unit) {
                 bottomBarState.value = false
                 bottomBarPlayerState.value = false
             }
             com.music.spotui.ui.screens.WrappedScreen(navHostController)
+        }
+
+        composable("${Routes.WrappedList.route}/{kind}") { entry ->
+            LaunchedEffect(playerState) {
+                bottomBarState.value = true
+                bottomBarPlayerState.value = playerState != ""
+            }
+            com.music.spotui.ui.screens.WrappedListScreen(navHostController, entry.arguments?.getString("kind").orEmpty())
         }
 
         composable(Routes.History.route){

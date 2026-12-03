@@ -27,6 +27,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -99,6 +105,7 @@ import com.music.spotui.data.WrappedStats
 import com.music.spotui.data.api.Api
 import com.music.spotui.data.api.ProfileCache
 import com.music.spotui.data.preferences.getYearStats
+import com.music.spotui.data.preferences.isYearFullyTracked
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.theme.SpotifyMix
 import com.music.spotui.ui.theme.SpotifyMixTitle
@@ -146,17 +153,31 @@ private class Card(
  */
 @Composable
 fun WrappedScreen(navController: NavController) {
-    val context = LocalContext.current
     val playerViewModel: PlayerViewModel = hiltViewModel()
+    WrappedLoader(onClose = { navController.navigateUp() }) { s ->
+        Story(s, playerViewModel, onClose = { navController.navigateUp() })
+    }
+}
+
+/** Wrapped's data for this app session: the hub, the story and the lists share one load. */
+private object WrappedCache {
+    @Volatile var stats: WrappedStats? = null
+}
+
+/** Loads Wrapped once per session (Spotify calls), then shows [content]. */
+@Composable
+private fun WrappedLoader(onClose: () -> Unit, content: @Composable (WrappedStats) -> Unit) {
+    val context = LocalContext.current
     var reload by remember { mutableIntStateOf(0) }
-    var stats by remember { mutableStateOf<WrappedStats?>(null) }
+    var stats by remember { mutableStateOf(WrappedCache.stats) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(reload) {
-        stats = null; error = null
+        if (stats != null) return@LaunchedEffect
+        error = null
         ProfileCache.ensure(context)
         withContext(Dispatchers.IO) { runCatching { loadStats(context) } }
-            .onSuccess { stats = it }
+            .onSuccess { WrappedCache.stats = it; stats = it }
             .onFailure { error = "Couldn't load your Wrapped from Spotify. ${it.message.orEmpty()}".trim() }
     }
 
@@ -173,9 +194,9 @@ fun WrappedScreen(navController: NavController) {
             }
             s.artists.isEmpty() && s.tracks.isEmpty() -> {
                 StoryBackdrop(Backdrop.WAVES, null)
-                Message("Not enough listening on your Spotify account yet. Come back after a few more songs.", "Close") { navController.navigateUp() }
+                Message("Not enough listening on your Spotify account yet. Come back after a few more songs.", "Close", onClose)
             }
-            else -> Story(s, playerViewModel, onClose = { navController.navigateUp() })
+            else -> content(s)
         }
     }
 }
@@ -199,7 +220,8 @@ private suspend fun loadStats(context: Context): WrappedStats {
         },
         artistTotal = top.artistTotal,
         trackTotal = top.trackTotal,
-        local = getYearStats(context, year),
+        // Spotui's own counts only for a year it saw from the start (not 2026, from December).
+        local = getYearStats(context, year).takeIf { isYearFullyTracked(context, year) },
     )
 }
 
@@ -1081,5 +1103,291 @@ private fun Message(text: String, action: String, onAction: () -> Unit) {
             action, color = Color.Black, fontFamily = SpotifyMix, fontWeight = FontWeight.Bold,
             modifier = Modifier.clip(CircleShape).background(Color.White).clickable(onClick = onAction).padding(horizontal = 24.dp, vertical = 10.dp),
         )
+    }
+}
+
+// ── Wrapped hub ("Your 2026 Wrapped") and its lists ─────────────────────────
+
+/** Like Spotify's Wrapped section: Your Stories, Top Songs, Top Artists and Feed as separate entries. */
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+fun WrappedHubScreen(navController: NavController) {
+    val context = LocalContext.current
+    val playerViewModel: PlayerViewModel = hiltViewModel()
+    WrappedLoader(onClose = { navController.navigateUp() }) { s ->
+        LazyColumn(Modifier.fillMaxSize().background(Ink).statusBarsPadding(), contentPadding = PaddingValues(bottom = 150.dp)) {
+            item {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White,
+                        modifier = Modifier.size(26.dp).clickable { navController.navigateUp() },
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Box(Modifier.size(56.dp).clip(RoundedCornerShape(4.dp))) {
+                        StoryBackdrop(Backdrop.WAVES, null)
+                        Headline("${s.year}", Lime, Modifier.align(Alignment.Center), 16.sp)
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text("Explore more", color = Color(0xFFB3B3B3), fontFamily = SpotifyMix, fontSize = 14.sp)
+                        Text("Your ${s.year} Wrapped", color = Color.White, fontFamily = SpotifyMix, fontWeight = FontWeight.Bold, fontSize = 24.sp)
+                    }
+                }
+            }
+            item {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    item {
+                        HubCard(Backdrop.WAVES, "Replay your Wrapped.", { navController.navigate(com.music.spotui.ui.navigation.Routes.WrappedStory.route) }) {
+                            Headline("Your\nStories", Lavender, Modifier.align(Alignment.Center), 30.sp)
+                        }
+                    }
+                    item {
+                        HubCard(Backdrop.SWIRL, "The songs you played most this year.", { navController.navigate(wrappedListRoute("songs")) }) {
+                            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Headline("Your Top Songs", Salmon, size = 22.sp)
+                                Headline("${s.year}", Color(0xFF111111), size = 58.sp)
+                            }
+                        }
+                    }
+                    item {
+                        HubCard(Backdrop.GLOW_PURPLE, "The artists you played most this year.", { navController.navigate(wrappedListRoute("artists")) }) {
+                            Headline("Your Top\nArtists", Lavender, Modifier.align(Alignment.Center), 28.sp)
+                        }
+                    }
+                    item {
+                        HubCard(Backdrop.CAPSULE, "Get more highlights.", { navController.navigate(wrappedListRoute("feed")) }) {
+                            Headline("Your Feed", Salmon, Modifier.align(Alignment.Center), 30.sp)
+                        }
+                    }
+                }
+            }
+            item { HubSection("Your top songs") { navController.navigate(wrappedListRoute("songs")) } }
+            itemsIndexed(s.tracks.take(5)) { i, t -> SongRow(i, t) { playFrom(s.tracks, i, playerViewModel, context) } }
+            item { HubSection("Your top artists") { navController.navigate(wrappedListRoute("artists")) } }
+            item {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    items(s.artists.take(10)) { a ->
+                        Column(
+                            Modifier.width(110.dp).clickable { navController.navigate(com.music.spotui.ui.navigation.artistRoute(a.name, a.id)) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            GlideImage(
+                                model = a.images.firstOrNull()?.url, contentDescription = null, contentScale = ContentScale.Crop,
+                                failure = placeholder(R.drawable.placeholder), modifier = Modifier.size(110.dp).clip(CircleShape),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(a.name, color = Color.White, fontFamily = SpotifyMix, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun wrappedListRoute(kind: String) = "${com.music.spotui.ui.navigation.Routes.WrappedList.route}/$kind"
+
+@Composable
+private fun HubCard(backdrop: Backdrop, caption: String, onClick: () -> Unit, art: @Composable BoxScope.() -> Unit) {
+    Column(Modifier.width(170.dp).clickable(onClick = onClick)) {
+        Box(Modifier.size(170.dp).clip(RoundedCornerShape(6.dp))) {
+            StoryBackdrop(backdrop, null)
+            art()
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(caption, color = Color(0xFFB3B3B3), fontFamily = SpotifyMix, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 2)
+    }
+}
+
+@Composable
+private fun HubSection(title: String, onSeeAll: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = Color.White, fontFamily = SpotifyMix, fontWeight = FontWeight.Bold, fontSize = 22.sp, modifier = Modifier.weight(1f))
+        Text("Show all", color = Color(0xFFB3B3B3), fontFamily = SpotifyMix, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.clickable(onClick = onSeeAll))
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+private fun SongRow(i: Int, t: SpotifyTrack, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("${i + 1}", color = Color(0xFFB3B3B3), fontFamily = SpotifyMix, fontSize = 15.sp, modifier = Modifier.width(30.dp))
+        GlideImage(
+            model = t.album?.images?.lastOrNull()?.url, contentDescription = null, contentScale = ContentScale.Crop,
+            failure = placeholder(R.drawable.placeholder), modifier = Modifier.size(50.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(t.name, color = Color.White, fontFamily = SpotifyMix, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(t.artists.joinToString { it.name }, color = Color(0xFFB3B3B3), fontFamily = SpotifyMix, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+private fun playFrom(tracks: List<SpotifyTrack>, index: Int, playerViewModel: PlayerViewModel, context: Context) {
+    val songs = tracks.map { with(Api) { it.toSongModel() } }
+    val song = songs.getOrNull(index) ?: return
+    playerViewModel.updateQueue(songs)
+    playerViewModel.updateSongState(song.coverUri, song.title, song.singer, true, song.id, index, song.album)
+    SongPlayer.playSong(song.url, context)
+}
+
+/** "songs": the Your Top Songs playlist; "artists": your top artists; "feed": highlights. */
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+fun WrappedListScreen(navController: NavController, kind: String) {
+    val context = LocalContext.current
+    val playerViewModel: PlayerViewModel = hiltViewModel()
+    WrappedLoader(onClose = { navController.navigateUp() }) { s ->
+        LazyColumn(Modifier.fillMaxSize().background(Ink).statusBarsPadding(), contentPadding = PaddingValues(bottom = 150.dp)) {
+            item {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White,
+                    modifier = Modifier.padding(16.dp).size(26.dp).clickable { navController.navigateUp() },
+                )
+            }
+            when (kind) {
+                "songs" -> {
+                    item {
+                        ListHeader(Backdrop.SWIRL, "Your Top Songs ${s.year}", "The songs you played most this year.") {
+                            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Headline("Your Top Songs", Salmon, size = 26.sp)
+                                Headline("${s.year}", Color(0xFF111111), size = 76.sp)
+                            }
+                        }
+                        PlayRow { playFrom(s.tracks, 0, playerViewModel, context) }
+                    }
+                    itemsIndexed(s.tracks) { i, t -> SongRow(i, t) { playFrom(s.tracks, i, playerViewModel, context) } }
+                }
+                "artists" -> {
+                    item {
+                        ListHeader(Backdrop.GLOW_PURPLE, "Your Top Artists ${s.year}", "The artists you played most this year.") {
+                            Headline("Your Top\nArtists", Lavender, Modifier.align(Alignment.Center), 34.sp)
+                        }
+                    }
+                    itemsIndexed(s.artists) { i, a ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { navController.navigate(com.music.spotui.ui.navigation.artistRoute(a.name, a.id)) }
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("${i + 1}", color = Color(0xFFB3B3B3), fontFamily = SpotifyMix, fontSize = 15.sp, modifier = Modifier.width(30.dp))
+                            GlideImage(
+                                model = a.images.lastOrNull()?.url ?: a.images.firstOrNull()?.url, contentDescription = null, contentScale = ContentScale.Crop,
+                                failure = placeholder(R.drawable.placeholder), modifier = Modifier.size(54.dp).clip(CircleShape),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(a.name, color = Color.White, fontFamily = SpotifyMix, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                else -> {
+                    item {
+                        Text("Your Feed", color = Color.White, fontFamily = SpotifyMix, fontWeight = FontWeight.Bold, fontSize = 28.sp, modifier = Modifier.padding(horizontal = 16.dp))
+                        Text("Highlights from your ${s.year}.", color = Color(0xFFB3B3B3), fontFamily = SpotifyMix, fontSize = 15.sp, modifier = Modifier.padding(start = 16.dp, bottom = 12.dp))
+                    }
+                    item {
+                        FeedCard(Backdrop.SWIRL) {
+                            Headline("${s.trackTotal} songs, ${s.artistTotal} artists", Salmon, size = 26.sp)
+                            Body("That's how much music kept you company this year.", Salmon)
+                        }
+                    }
+                    s.tracks.firstOrNull()?.let { t ->
+                        item {
+                            FeedCard(Backdrop.SWIRL) {
+                                Cover(t.album?.images?.firstOrNull()?.url, 0.6f)
+                                Spacer(Modifier.height(12.dp))
+                                Body("Your top song", Salmon, bold = true)
+                                Headline(t.name, Salmon, size = 26.sp)
+                                Body(t.artists.joinToString { it.name }, Salmon)
+                            }
+                        }
+                    }
+                    s.artists.firstOrNull()?.let { a ->
+                        item {
+                            FeedCard(Backdrop.GLOW_PURPLE) {
+                                Cover(a.images.firstOrNull()?.url, 0.6f, circle = true)
+                                Spacer(Modifier.height(12.dp))
+                                Body("Your top artist", Lavender, bold = true)
+                                Headline(a.name, Lavender, size = 28.sp)
+                            }
+                        }
+                    }
+                    if (s.topGenres.isNotEmpty()) item {
+                        FeedCard(Backdrop.SWIRL) {
+                            Headline("Your top genres", Salmon, size = 24.sp)
+                            Spacer(Modifier.height(8.dp))
+                            s.topGenres.forEachIndexed { i, g -> Headline("${i + 1} $g", if (i == 0) Color.White else Salmon, size = 20.sp) }
+                            Spacer(Modifier.height(8.dp))
+                            Body("Out of ${s.genreCount} genres you listened to.", Salmon)
+                        }
+                    }
+                    if (s.listeningAge != null) item {
+                        FeedCard(Backdrop.WAVES) {
+                            Body("Your listening age", Lavender, bold = true)
+                            Headline("${s.listeningAge}", Lavender, size = 96.sp)
+                            Body("You listened to music from the ${s.listeningEra}.", Lavender)
+                        }
+                    }
+                    s.soundStatus?.let { st ->
+                        item {
+                            FeedCard(Backdrop.GLOW_PURPLE) {
+                                Body("Your sound status", Lavender, bold = true)
+                                Headline(st.title, Lavender, size = 30.sp)
+                                Spacer(Modifier.height(8.dp))
+                                Body(st.text, Lavender)
+                            }
+                        }
+                    }
+                    s.place?.let { pl ->
+                        item {
+                            FeedCard(Backdrop.GLOW_GREEN) {
+                                Body("Your listening place", Lime, bold = true)
+                                Headline(pl.place, Lime, size = 26.sp)
+                                Spacer(Modifier.height(8.dp))
+                                Body("Because you listened to ${pl.because}.", Lime)
+                            }
+                        }
+                    }
+                    if (s.minutes > 0) item {
+                        FeedCard(Backdrop.SWIRL) {
+                            Headline("%,d".format(s.minutes), Teal, size = 64.sp)
+                            Headline("minutes listened", Teal, size = 22.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListHeader(backdrop: Backdrop, title: String, subtitle: String, art: @Composable BoxScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(240.dp).clip(RoundedCornerShape(6.dp))) {
+            StoryBackdrop(backdrop, null)
+            art()
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(title, color = Color.White, fontFamily = SpotifyMix, fontWeight = FontWeight.Bold, fontSize = 24.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        Text(subtitle, color = Color(0xFFB3B3B3), fontFamily = SpotifyMix, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+    }
+}
+
+@Composable
+private fun PlayRow(onPlay: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
+        Box(
+            Modifier.size(56.dp).clip(CircleShape).background(Color(0xFF1ED760)).clickable(onClick = onPlay),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Default.PlayArrow, "Play", tint = Color.Black, modifier = Modifier.size(32.dp)) }
+    }
+}
+
+@Composable
+private fun FeedCard(backdrop: Backdrop, content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(RoundedCornerShape(16.dp))) {
+        Box(Modifier.matchParentSize()) { StoryBackdrop(backdrop, null) }
+        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) { content() }
     }
 }

@@ -42,8 +42,22 @@ private fun load(context: Context, year: Int): JSONObject =
     context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("y$year", null)
         ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
 
-private fun store(context: Context, year: Int, o: JSONObject) =
-    context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString("y$year", o.toString()).apply()
+private fun store(context: Context, year: Int, o: JSONObject) {
+    val prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+    val edit = prefs.edit().putString("y$year", o.toString())
+    if (!prefs.contains("since")) edit.putLong("since", System.currentTimeMillis())
+    edit.apply()
+}
+
+/**
+ * Whether Spotui counted all of [year]: tracking began before it started. The year
+ * tracking began only covers part of it (2026 from December), so Wrapped leaves
+ * its minutes, first song and play counts out instead of showing partial numbers.
+ */
+fun isYearFullyTracked(context: Context, year: Int): Boolean {
+    val since = context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getLong("since", Long.MAX_VALUE)
+    return since < Calendar.getInstance().apply { set(year, 0, 1, 0, 0, 0) }.timeInMillis
+}
 
 /** Count a play that just started. */
 fun recordYearPlay(context: Context, title: String, artist: String, image: String, ts: Long = System.currentTimeMillis()) {
