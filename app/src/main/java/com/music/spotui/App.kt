@@ -55,6 +55,8 @@ fun App() {
             MyNavHost(navHostController = navController, bottomBarState = bottomBarState, bottomBarPlayerState)
         }
         // Winter on Home: snow at the top, frost over the bottom bar.
+        // Tidal/Qobuz's occasional human check, shown over any screen.
+        com.music.spotui.ui.components.ZarzVerificationHost()
         // Re-read on every navigation, so turning it off in Settings applies on the way back.
         if (navBackStackEntry?.destination?.route == Routes.Home.route && isWinter() &&
             com.music.spotui.data.preferences.isChristmasThemeEnabled(androidx.compose.ui.platform.LocalContext.current)

@@ -337,6 +337,33 @@ fun SettingsScreen(navController: NavController) {
             }
 
             Spacer(Modifier.height(12.dp))
+            SectionTitle("Tidal & Qobuz")
+            var mornyeOn by remember { mutableStateOf(com.music.spotui.data.preferences.isMornyeEnabled(context)) }
+            SettingsSwitchRow(
+                title = "Tidal & Qobuz lossless",
+                subtitle = "With Lossless selected, FLAC from Tidal or Qobuz through Mornye's community server, in seconds. It may ask for a quick human check now and then.",
+                checked = mornyeOn,
+            ) {
+                mornyeOn = it
+                com.music.spotui.data.preferences.setMornyeEnabled(context, it)
+            }
+            if (mornyeOn) {
+                var mornyeStatus by remember { mutableStateOf("") }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        mornyeStatus = "Last: " + com.music.spotui.lossless.MornyeSource.lastStatus
+                        kotlinx.coroutines.delay(2_000)
+                    }
+                }
+                Text(
+                    text = mornyeStatus,
+                    color = Color(0xFFB3B3B3),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 6.dp),
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
             SectionTitle("Soulseek (experimental)")
             var soulseekOn by remember { mutableStateOf(com.music.spotui.data.preferences.isSoulseekEnabled(context)) }
             SettingsSwitchRow(

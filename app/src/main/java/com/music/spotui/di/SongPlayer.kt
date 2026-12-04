@@ -329,10 +329,10 @@ object SongPlayer {
         }
     }
 
-    // A Soulseek FLAC takes a minute or more, so a fresh lossless track starts on the
-    // usual source (Deezer / YouTube) and switches over when the FLAC is ready.
+    // A FLAC takes seconds (Tidal/Qobuz) to minutes (Soulseek), so a fresh lossless track
+    // starts on the usual source (Deezer / YouTube) and switches over when the FLAC is ready.
     private fun wantsQuickStart(song: String, ctx: Context): Boolean =
-        losslessStreaming && soulseekOn(ctx) &&
+        losslessStreaming && losslessOn(ctx) &&
             com.music.spotui.data.preferences.currentStreamingQuality(ctx).lossless &&
             !song.startsWith("content://") && !song.startsWith("file://") &&
             !streamCache.containsKey(song) &&
@@ -343,6 +343,35 @@ object SongPlayer {
     private fun soulseekOn(ctx: Context): Boolean =
         soulseekEnabled && com.music.spotui.data.preferences.isSoulseekEnabled(ctx)
 
+    private fun mornyeOn(ctx: Context): Boolean = com.music.spotui.data.preferences.isMornyeEnabled(ctx)
+
+    private fun losslessOn(ctx: Context): Boolean = mornyeOn(ctx) || soulseekOn(ctx)
+
+    /** A FLAC already fetched for [key]: Tidal/Qobuz's cache, then Soulseek's. */
+    private fun cachedLossless(ctx: Context, key: String): Pair<java.io.File, String>? {
+        if (mornyeOn(ctx)) com.music.spotui.lossless.MornyeSource.cached(ctx, key)?.let { return it.file to it.provider }
+        if (soulseekOn(ctx)) com.music.spotui.soulseek.SoulseekSource.cached(ctx, key)?.let { return it to "Soulseek" }
+        return null
+    }
+
+    /** Fetch a FLAC: Tidal/Qobuz first (seconds), then Soulseek (minutes). Blocking. */
+    private fun fetchLossless(ctx: Context, key: String, trackInfo: com.music.spotui.lossless.LosslessSource.TrackInfo, wanted: () -> Boolean): Pair<java.io.File, String>? {
+        // Tidal/Qobuz match exactly by ISRC; look it up when the queue didn't carry it.
+        val info = if (trackInfo.isrc.isNotBlank() || !key.matches(Regex("[0-9A-Za-z]{22}"))) trackInfo else
+            runCatching { kotlinx.coroutines.runBlocking { com.metrolist.spotify.Spotify.track(key).getOrNull()?.isrc } }
+                .getOrNull()?.takeIf { it.isNotBlank() }?.let { trackInfo.copy(isrc = it) } ?: trackInfo
+        if (mornyeOn(ctx)) {
+            runCatching { com.music.spotui.lossless.MornyeSource.flac(ctx, key, info, wanted) }
+                .onFailure { Log.w(TAG, "Tidal/Qobuz lookup failed: ${it.message}") }
+                .getOrNull()?.let { return it.file to it.provider }
+        }
+        if (soulseekOn(ctx) && info.artist.isNotBlank() && wanted()) {
+            runCatching { com.music.spotui.soulseek.SoulseekSource.flac(ctx, key, info.title, info.artist, info.durationSec, wanted) }
+                .getOrNull()?.let { return it to "Soulseek" }
+        }
+        return null
+    }
+
     private fun soulseekKey(song: String): String =
         trackIdRegistry[song] ?: spotifyTrackIdForPlayback(song) ?: song.hashCode().toUInt().toString()
 
@@ -352,32 +381,30 @@ object SongPlayer {
      * auto-advanced tracks were never upgraded. Then looks ahead to the next track.
      */
     private fun upgradeToFlac(song: String, ctx: Context) {
-        val wanted = losslessStreaming && soulseekOn(ctx) &&
+        val wanted = losslessStreaming && losslessOn(ctx) &&
             com.music.spotui.data.preferences.currentStreamingQuality(ctx).lossless &&
             !isLosslessSource(song) && !song.startsWith("content://") && !song.startsWith("file://") &&
             com.music.spotui.data.preferences.downloadedPathForQuery(ctx, song) == null &&
             alternativeStreamForPlayback(song, ctx) == null
         if (!wanted) { soulseekLookahead(ctx); return }
         scope.launch {
-            val better = soulseekFetch(song, ctx)
+            val better = losslessFetch(song, ctx)
             soulseekLookahead(ctx)
             if (better != null && currentRequest == song) swapToLossless(song, better)
         }
     }
 
     /**
-     * Fetch [song] as FLAC from Soulseek (a minute or more; blocking) and remember it
-     * as the song's stream. Null when no peer has a matching file.
+     * Fetch [song] as FLAC (Tidal/Qobuz, then Soulseek; blocking) and remember it as the
+     * song's stream. Null when no source has a matching file.
      */
-    private fun soulseekFetch(song: String, ctx: Context, wanted: () -> Boolean = { currentRequest == song }): String? {
+    private fun losslessFetch(song: String, ctx: Context, wanted: () -> Boolean = { currentRequest == song }): String? {
         val info = losslessTrackInfo(song)
-        if (info.title.isBlank() || info.artist.isBlank()) return null
-        val file = runCatching {
-            com.music.spotui.soulseek.SoulseekSource.flac(ctx, soulseekKey(song), info.title, info.artist, info.durationSec, wanted)
-        }.getOrNull() ?: return null
+        if (info.title.isBlank()) return null
+        val (file, provider) = fetchLossless(ctx, soulseekKey(song), info, wanted) ?: return null
         val url = android.net.Uri.fromFile(file).toString()
         streamCache[song] = url
-        sourceCache[song] = "Lossless • Soulseek"
+        sourceCache[song] = "Lossless • $provider"
         qualityCache[song] = "FLAC"
         return url
     }
@@ -391,7 +418,7 @@ object SongPlayer {
      * skipped song's file is wasted data.
      */
     private fun soulseekLookahead(ctx: Context) {
-        if (!soulseekOn(ctx) || !losslessStreaming || !youtubeEnabled) return
+        if (!losslessOn(ctx) || !losslessStreaming || !youtubeEnabled) return
         if (!com.music.spotui.data.preferences.currentStreamingQuality(ctx).lossless) return
         val state = boundState ?: return
         if (lookaheadLock.isLocked) return
@@ -405,10 +432,10 @@ object SongPlayer {
                 val query = next.url
                 if (com.music.spotui.data.preferences.downloadedPathForQuery(ctx, query) != null) return@withLock
                 val key = soulseekKey(query)
-                if (com.music.spotui.soulseek.SoulseekSource.cached(ctx, key) != null) return@withLock
+                if (cachedLossless(ctx, key) != null) return@withLock
                 val info = losslessTrackInfo(query)
-                if (info.title.isBlank() || info.artist.isBlank()) return@withLock
-                Log.d(TAG, "look-ahead: fetching ${info.title} from Soulseek")
+                if (info.title.isBlank()) return@withLock
+                Log.d(TAG, "look-ahead: fetching ${info.title} as FLAC")
                 // Stop once it's neither next nor playing (the queue or track changed).
                 fun stillWanted(): Boolean {
                     if (currentRequest == query) return true
@@ -416,7 +443,7 @@ object SongPlayer {
                     val cur = q.indexOfFirst { it.id == state.songId.value }
                     return cur >= 0 && q.getOrNull(cur + 1)?.url == query
                 }
-                runCatching { com.music.spotui.soulseek.SoulseekSource.flac(ctx, key, info.title, info.artist, info.durationSec, ::stillWanted) }
+                fetchLossless(ctx, key, info, ::stillWanted)
             }
         }
     }
@@ -436,7 +463,7 @@ object SongPlayer {
             return
         }
         // Nothing else plays it: wait for the FLAC.
-        val better = withContext(Dispatchers.IO) { soulseekFetch(song, ctx) }
+        val better = withContext(Dispatchers.IO) { losslessFetch(song, ctx) }
         soulseekLookahead(ctx)
         if (currentRequest != song) return
         if (better != null) startStream(song, better, ctx, streamMimeType(better, sourceCache[song].orEmpty()), lookahead = false)
@@ -694,11 +721,11 @@ object SongPlayer {
             }
             return android.net.Uri.fromFile(java.io.File(path)).toString()
         }
-        // A Soulseek FLAC fetched earlier (look-ahead or a past play) starts right away.
-        if (soulseekOn(appContext) && com.music.spotui.data.preferences.currentStreamingQuality(appContext).lossless) {
-            com.music.spotui.soulseek.SoulseekSource.cached(appContext, soulseekKey(song))?.let { file ->
-                if (forPlayback) { currentSource = "Lossless • Soulseek"; currentQuality = "FLAC" }
-                sourceCache[song] = "Lossless • Soulseek"
+        // A FLAC fetched earlier (look-ahead or a past play) starts right away.
+        if (losslessOn(appContext) && com.music.spotui.data.preferences.currentStreamingQuality(appContext).lossless) {
+            cachedLossless(appContext, soulseekKey(song))?.let { (file, provider) ->
+                if (forPlayback) { currentSource = "Lossless • $provider"; currentQuality = "FLAC" }
+                sourceCache[song] = "Lossless • $provider"
                 qualityCache[song] = "FLAC"
                 return android.net.Uri.fromFile(file).toString()
             }

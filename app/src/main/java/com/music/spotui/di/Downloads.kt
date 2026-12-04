@@ -238,6 +238,25 @@ object Downloads {
                 }
             }
         }
+        // Lossless FLAC from Tidal/Qobuz (seconds), sharing playback's cache; Soulseek below.
+        if (dlQuality.lossless && com.music.spotui.data.preferences.isMornyeEnabled(appContext) && song.title.isNotBlank()) {
+            val key = song.spotifyTrackId.ifBlank { song.url.hashCode().toUInt().toString() }
+            val isrc = song.spotifyTrackId.takeIf { it.isNotBlank() }
+                ?.let { id -> runCatching { com.metrolist.spotify.Spotify.track(id).getOrNull()?.isrc }.getOrNull() }.orEmpty()
+            val info = com.music.spotui.lossless.LosslessSource.TrackInfo(
+                song.title, song.singer.substringBefore(",").trim(), song.durationMs / 1000, isrc,
+            )
+            val result = runCatching { com.music.spotui.lossless.MornyeSource.flac(appContext, key, info) }.getOrNull()
+            if (result != null) {
+                val dir = java.io.File(appContext.filesDir, "downloads").apply { mkdirs() }
+                val outFile = java.io.File(dir, "${song.id}.flac")
+                if (runCatching { result.file.copyTo(outFile, overwrite = true) }.isSuccess) {
+                    com.music.spotui.data.preferences.addDownload(appContext, song, outFile.absolutePath)
+                    Log.d(TAG, "lossless downloaded (${result.provider}): ${song.title}")
+                    return true
+                }
+            }
+        }
         // Lossless FLAC from Soulseek, sharing playback's cache (same key as SongPlayer.soulseekKey).
         if (dlQuality.lossless && SongPlayer.soulseekEnabled &&
             com.music.spotui.data.preferences.isSoulseekEnabled(appContext) &&
