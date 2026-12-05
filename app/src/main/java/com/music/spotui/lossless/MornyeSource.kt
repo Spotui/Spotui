@@ -147,6 +147,29 @@ object MornyeSource {
 
     // ── Public API ──
 
+    /** "Tidal: verified until 22:39 · Qobuz: needs a check", for Settings. */
+    fun sessionSummary(context: Context): String {
+        val c = conf ?: defaults // no network here: the config loads on first use
+        val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+        return listOf("Tidal" to c.tidal, "Qobuz" to c.qobuz).joinToString(" · ") { (name, cfg) ->
+            val until = session(context, cfg).expiresAtMs
+            if (until != null) "$name: verified until ${fmt.format(java.util.Date(until))}" else "$name: needs a check"
+        }
+    }
+
+    /** Settings' Verify now: runs the check for Tidal and Qobuz up front. Blocking. */
+    fun verifyNow(context: Context): String {
+        ZarzVerifier.clearPause()
+        val c = config(context)
+        val results = listOf("Tidal" to c.tidal, "Qobuz" to c.qobuz).map { (name, cfg) ->
+            val ok = runCatching { session(context, cfg).ensure { url -> ZarzVerifier.requestGrant(url) } }
+                .onFailure { Log.w(TAG, "$name verification failed: ${it.message}") }.getOrDefault(false)
+            ZarzVerifier.clearPause() // a skipped first check must not cancel the second
+            "$name ${if (ok) "ready" else "not verified"}"
+        }
+        return results.joinToString(", ").also { lastStatus = it }
+    }
+
     fun cached(context: Context, key: String): Result? {
         val dir = File(context.cacheDir, "mornye")
         val file = File(dir, "$key.flac").takeIf { it.length() > 0 } ?: return null

@@ -349,12 +349,32 @@ fun SettingsScreen(navController: NavController) {
             }
             if (mornyeOn) {
                 var mornyeStatus by remember { mutableStateOf("") }
+                var verifying by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
                     while (true) {
-                        mornyeStatus = "Last: " + com.music.spotui.lossless.MornyeSource.lastStatus
+                        mornyeStatus = com.music.spotui.lossless.MornyeSource.sessionSummary(context) +
+                            "\nLast: " + com.music.spotui.lossless.MornyeSource.lastStatus
                         kotlinx.coroutines.delay(2_000)
                     }
                 }
+                Text(
+                    text = if (verifying) "Verifying…" else "Verify now",
+                    color = AppPalette,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = !verifying) {
+                            verifying = true
+                            // The check blocks while its page is up, so off the main thread.
+                            Thread {
+                                com.music.spotui.lossless.MornyeSource.verifyNow(context.applicationContext)
+                                verifying = false
+                            }.start()
+                        }
+                        .padding(vertical = 12.dp),
+                )
                 Text(
                     text = mornyeStatus,
                     color = Color(0xFFB3B3B3),

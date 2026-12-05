@@ -65,6 +65,9 @@ class ZarzSession(private val context: Context, val config: Config) {
             return System.currentTimeMillis() < exp
         }
 
+    /** When the session ends (epoch ms), or null without one. */
+    val expiresAtMs: Long? get() = if (authenticated) parseTime(record.optString("expires_at")) else null
+
     private fun save() = prefs.edit().putString(key, record.toString()).apply()
 
     fun clear() {

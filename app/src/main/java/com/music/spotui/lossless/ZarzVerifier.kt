@@ -36,6 +36,9 @@ object ZarzVerifier {
         return grant
     }
 
+    /** A check the user asked for (Settings' Verify now) is never held back by the pause. */
+    fun clearPause() { pausedUntil = 0L }
+
     /** From the UI: the grant, or null when the user closed the sheet. */
     fun deliver(grant: String?) {
         answer?.complete(grant)
