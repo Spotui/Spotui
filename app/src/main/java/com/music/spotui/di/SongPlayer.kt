@@ -1228,43 +1228,53 @@ object SongPlayer {
 
     // ── Saved YouTube matches ──
     // Which video a track resolved to never changes (stream URLs expire in hours), so
-    // it is kept across launches. Liked songs are matched ahead in the background.
-    private const val MATCH_PREF = "yt_matches"
-    private const val WARM_LIMIT = 40
+    // it is kept across launches in an SQLite table. Opened playlists and liked songs
+    // are matched ahead in the background, so tapping one goes straight to its stream.
+    private const val WARM_LIMIT = 120
+    private val warmQueue = java.util.concurrent.LinkedBlockingDeque<String>()
+    private val warmSeen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var warmJob: kotlinx.coroutines.Job? = null
+    @Volatile private var warmDone = 0
+
+    /** By Spotify id when the query carries one, so a changed search text keeps its match. */
+    private fun matchKey(query: String): String =
+        spotifyTrackIdForPlayback(query)?.let { "sp:$it" } ?: query
+
+    private fun matchStore(ctx: Context) = com.music.spotui.data.local.YtMatchStore.get(ctx, ::matchKey)
 
     private fun savedMatch(ctx: Context, query: String): String? =
-        ctx.getSharedPreferences(MATCH_PREF, Context.MODE_PRIVATE).getString(query, null)
+        runCatching { matchStore(ctx).get(matchKey(query)) }.getOrNull()
 
     private fun rememberMatch(ctx: Context, query: String, videoId: String) {
-        val prefs = ctx.getSharedPreferences(MATCH_PREF, Context.MODE_PRIVATE)
-        if (prefs.getString(query, null) != videoId) prefs.edit().putString(query, videoId).apply()
+        runCatching { if (savedMatch(ctx, query) != videoId) matchStore(ctx).put(matchKey(query), videoId) }
     }
 
     /**
-     * Find YouTube matches for [queries] (liked songs) not matched yet, so tapping one
-     * goes straight to its stream. Wi-Fi only, at most [WARM_LIMIT] per launch, spaced
-     * out so the searches don't trip YouTube's bot check. Needs the songs registered
-     * (CurrentSongState.registerForPlayback) for accurate scoring.
+     * Queue YouTube matching for [queries] not matched yet. [first]: an opened playlist,
+     * matched before what was queued earlier (liked songs). Wi-Fi only, at most
+     * [WARM_LIMIT] searches per launch, 2 s apart so YouTube's bot check stays quiet.
+     * Needs the songs registered (CurrentSongState.registerForPlayback) for accurate scoring.
      */
-    fun warmMatches(queries: List<String>, context: Context) {
+    fun warmMatches(queries: List<String>, context: Context, first: Boolean = false) {
         val app = context.applicationContext
-        if (warmJob?.isActive == true || !youtubeEnabled || webPlaybackActive()) return
+        if (!youtubeEnabled || webPlaybackActive()) return
         // Deezer streams these itself; YouTube is only its fallback.
         if (deezerEnabled && com.music.spotui.data.preferences.isDeezerEnabled(app)) return
+        val fresh = queries.filter { it.isNotBlank() && warmSeen.add(it) }
+        if (first) fresh.asReversed().forEach(warmQueue::addFirst) else fresh.forEach(warmQueue::addLast)
+        if (warmJob?.isActive == true) return
         val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         warmJob = scope.launch {
-            var done = 0
-            for (q in queries) {
-                if (done >= WARM_LIMIT || !isActive) break
-                if (q.isBlank() || savedMatch(app, q) != null) continue
-                if (cm.isActiveNetworkMetered) break
-                runCatching { resolveVideoCandidates(q).firstOrNull() }.getOrNull()
-                    ?.let { rememberMatch(app, q, it) }
-                done++
+            var matched = 0
+            while (isActive && warmDone < WARM_LIMIT) {
+                val q = warmQueue.pollFirst() ?: break
+                if (savedMatch(app, q) != null) continue
+                if (cm.isActiveNetworkMetered) { warmQueue.clear(); warmSeen.clear(); break }
+                runCatching { resolveVideoCandidates(q).firstOrNull() }.getOrNull()?.let { rememberMatch(app, q, it); matched++ }
+                warmDone++
                 kotlinx.coroutines.delay(2_000)
             }
-            if (done > 0) Log.d(TAG, "matched $done liked songs ahead")
+            if (matched > 0) Log.d(TAG, "matched $matched songs ahead (${runCatching { matchStore(app).count() }.getOrDefault(0)} saved)")
         }
     }
 
