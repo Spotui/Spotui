@@ -89,10 +89,17 @@ class SearchViewModel @Inject constructor(
             } else null
             var matched = false
             repository.searchEverything(query).collect { result ->
-                if (!matched && ytHits != null && result is Response.Success && result.data.songs.isNotEmpty()) {
+                if (!matched && result is Response.Success && result.data.songs.isNotEmpty()) {
                     matched = true
                     val songs = result.data.songs
-                    launch { SongPlayer.matchSearchResults(songs, ytHits.await(), appContext) }
+                    // Durations, explicit flags and metadata, so the early resolve matches as a tap would.
+                    currentSongState.registerForPlayback(songs)
+                    launch {
+                        ytHits?.let { SongPlayer.matchSearchResults(songs, it.await(), appContext) }
+                        // Typing on cancels this; only a settled list gets its streams resolved.
+                        delay(500)
+                        SongPlayer.prefetchSearch(songs.take(3), appContext)
+                    }
                 }
                 _results.value = result
                 // Keep the legacy songs flow in sync for any remaining consumers.

@@ -641,6 +641,28 @@ object SongPlayer {
         }
     }
 
+    /**
+     * Resolve the stream (Deezer or YouTube, whichever a tap would pick) for the top
+     * search results while the user reads the list, so tapping one starts at once.
+     * Unlike [prefetch] this runs with Deezer and Lossless on: the resolve is the same
+     * one a tap does, only earlier, and a Lossless pick still upgrades after it starts.
+     */
+    suspend fun prefetchSearch(songs: List<com.music.spotui.data.entity.SongsModel>, context: Context) {
+        val app = context.applicationContext
+        if (webPlaybackActive()) return
+        kotlinx.coroutines.coroutineScope {
+            songs.filter { !streamCache.containsKey(it.url) }.map { song ->
+                async {
+                    val url = runCatching { resolveStreamUrl(song.url, app) }.getOrNull() ?: return@async
+                    withContext(Dispatchers.IO) { cacheIntro(url, app) }
+                    // CDN links expire (Deezer's sooner than YouTube's); don't keep one from search for long.
+                    scope.launch { delay(SEARCH_PREFETCH_TTL_MS); streamCache.remove(song.url, url) }
+                }
+            }.forEach { it.await() }
+        }
+    }
+    private const val SEARCH_PREFETCH_TTL_MS = 15 * 60_000L
+
     // ── Intro preloading (instant playback) ──
     // Resolving the stream URL hides most latency, but ExoPlayer still has to open the
     // connection and buffer the first segment on tap. We pre-cache the first ~1 MB (≈20–40s
