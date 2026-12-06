@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -92,7 +94,7 @@ fun SearchScreen(navController: NavController) {
             .fillMaxSize()
             .background(Color(AppBackground.toArgb()))
     ) {
-        SumUpSearchScreen(navController = navController, searchResults, searchViewModel)
+        SumUpSearchScreen(navController = navController, searchResults, searchViewModel, loading = results is Response.Loading)
     }
 }
 
@@ -104,6 +106,7 @@ fun SumUpSearchScreen(
     navController: NavController,
     results: SearchResults,
     searchViewModel: SearchViewModel,
+    loading: Boolean = false,
 ) {
     val context = LocalContext.current
 
@@ -241,6 +244,9 @@ fun SumUpSearchScreen(
                     }
                 }
             }
+        } else if (loading) {
+            // Held until Spotify and YouTube Music are both in and matched.
+            item { SearchLoadingRows() }
         } else {
             items(mixed.size) { i ->
                 when (val row = mixed[i]) {
@@ -298,6 +304,33 @@ fun SumUpSearchScreen(
             }
         }
 
+    }
+}
+
+/** Placeholder rows that shimmer, top to bottom, while results are on their way. */
+@Composable
+private fun SearchLoadingRows() {
+    val t by androidx.compose.animation.core.rememberInfiniteTransition(label = "search-load").animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(1100, easing = androidx.compose.animation.core.LinearEasing),
+        ),
+        label = "search-load-t",
+    )
+    Column {
+        repeat(8) { i ->
+            // A wave passes down the list: each row brightens a little after the one above.
+            val phase = ((t - i * 0.08f) % 1f + 1f) % 1f
+            val glow = 0.10f + 0.10f * kotlin.math.sin(phase * kotlin.math.PI.toFloat()).coerceAtLeast(0f)
+            val shade = Color.White.copy(alpha = glow)
+            Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(48.dp).background(shade, if (i % 4 == 2) CircleShape else RoundedCornerShape(4.dp)))
+                Column(Modifier.padding(start = 12.dp)) {
+                    Box(Modifier.fillMaxWidth(0.4f + (i * 37 % 30) / 100f).height(14.dp).background(shade, RoundedCornerShape(7.dp)))
+                    Box(Modifier.padding(top = 8.dp).fillMaxWidth(0.25f + (i * 23 % 20) / 100f).height(11.dp).background(shade, RoundedCornerShape(6.dp)))
+                }
+            }
+        }
     }
 }
 

@@ -78,7 +78,8 @@ class SearchViewModel @Inject constructor(
         currentSongState.updateSongState(coverUri, title, singer, playingState, songId, songIndex, album)
     }
 
-    private val YT_WAIT_MS = 2_500L
+    // Only a safety net for a stuck YouTube search; results normally wait for the match.
+    private val YT_WAIT_MS = 6_000L
 
     fun search(query: String) {
         searchJob?.cancel()
