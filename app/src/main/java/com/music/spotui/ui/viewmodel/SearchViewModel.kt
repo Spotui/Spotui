@@ -10,7 +10,9 @@ import com.music.spotui.di.CurrentSongState
 import com.music.spotui.ui.repository.AppRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import com.music.spotui.di.SongPlayer
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,7 +20,11 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
-class SearchViewModel @Inject constructor(private val repository: AppRepository, private val currentSongState: CurrentSongState) : ViewModel() {
+class SearchViewModel @Inject constructor(
+    private val repository: AppRepository,
+    private val currentSongState: CurrentSongState,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
+) : ViewModel() {
 
     private val _songs : MutableStateFlow<Response<List<SongsModel>>> = MutableStateFlow(Response.Loading())
     val songs : StateFlow<Response<List<SongsModel>>> = _songs
@@ -75,7 +81,19 @@ class SearchViewModel @Inject constructor(private val repository: AppRepository,
         searchJob?.cancel()
         searchJob = viewModelScope.launch(Dispatchers.IO) {
             delay(150) // short debounce for snappy real-time results
+            // YouTube Music searches the same text alongside Spotify; once both are in,
+            // the results are matched so a tap goes straight to the stream.
+            val ytHits = if (query.isNotBlank() && SongPlayer.searchMatchingOn()) async {
+                com.metrolist.innertube.YouTube.search(query, com.metrolist.innertube.YouTube.SearchFilter.FILTER_SONG)
+                    .getOrNull()?.items?.filterIsInstance<com.metrolist.innertube.models.SongItem>().orEmpty()
+            } else null
+            var matched = false
             repository.searchEverything(query).collect { result ->
+                if (!matched && ytHits != null && result is Response.Success && result.data.songs.isNotEmpty()) {
+                    matched = true
+                    val songs = result.data.songs
+                    launch { SongPlayer.matchSearchResults(songs, ytHits.await(), appContext) }
+                }
                 _results.value = result
                 // Keep the legacy songs flow in sync for any remaining consumers.
                 _songs.value = when (result) {

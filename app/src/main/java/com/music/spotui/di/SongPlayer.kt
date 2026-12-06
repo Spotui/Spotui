@@ -1278,6 +1278,31 @@ object SongPlayer {
         runCatching { if (savedMatch(ctx, query) != videoId) matchStore(ctx).put(matchKey(query), videoId) }
     }
 
+    /** Whether search should run its YouTube Music search alongside Spotify's. */
+    fun searchMatchingOn(): Boolean = youtubeEnabled && !webPlaybackActive()
+
+    /**
+     * Pair Spotify search results with a YouTube Music search for the same text, run at
+     * the same time, so a tapped result skips the YouTube search and goes straight to
+     * its stream. Only confident matches (same scoring as playback) are saved, and a
+     * saved match is never replaced: a miss just falls back to the usual lookup.
+     */
+    fun matchSearchResults(songs: List<com.music.spotui.data.entity.SongsModel>, ytHits: List<SongItem>, context: Context) {
+        if (ytHits.isEmpty()) return
+        val app = context.applicationContext
+        for (song in songs) {
+            if (spotifyTrackIdForPlayback(song.url) == null || savedMatch(app, song.url) != null) continue
+            val meta = TrackMatchMetadata(title = song.title, artist = song.singer, album = song.album, isrc = "")
+            val best = ytHits
+                .filter { it.explicit == song.explicit } // same edition, as playback picks
+                .map { ytmusicTransferScore(it, meta, song.durationMs) }
+                .filter { it.isAcceptableMatch() }
+                .maxByOrNull { it.score } ?: continue
+            Log.d(TAG, "search match: '${song.title}' -> '${best.item.title}' (${best.item.id}) score=${"%.2f".format(best.score)}")
+            rememberMatch(app, song.url, best.item.id)
+        }
+    }
+
     /**
      * Queue YouTube matching for [queries] not matched yet. [first]: an opened playlist,
      * matched before what was queued earlier (liked songs). Wi-Fi only, at most
