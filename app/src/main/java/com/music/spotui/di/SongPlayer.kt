@@ -526,12 +526,41 @@ object SongPlayer {
         }
         if (!stillOn()) return false
         withContext(Dispatchers.Main) { sp.playWhenReady = true }
+        // Audio output starts ~100-200 ms after play(), so the FLAC came in that far
+        // behind: a small audible jump back. Line it up while it is still muted.
+        val offset = alignMuted(sp, primary, ::stillOn)
+        if (!stillOn()) return false
+        if (!withContext(Dispatchers.Main) { primary.isPlaying }) { cancelCrossfade(); return false }
+        Log.d(TAG, "lossless lined up to ${offset} ms of the stream")
         preloadedNext = null // the promoted player starts without anything queued ahead
         performCrossfade(400, djMode = false)
         currentSource = sourceCache[song] ?: currentSource
         currentQuality = qualityCache[song].orEmpty()
         Log.d(TAG, "switched seamlessly to $currentSource for: $song")
         return true
+    }
+
+    /**
+     * Nudges [sp] (playing, muted) onto [primary]'s position. Both positions are read
+     * in one main-thread pass, so they describe the same instant; ExoPlayer reports
+     * them from the audio output, latency included. Returns the remaining offset (ms).
+     */
+    private suspend fun alignMuted(sp: ExoPlayer, primary: ExoPlayer, stillOn: () -> Boolean): Long {
+        var offset = 0L
+        repeat(4) {
+            var waited = 0
+            while (stillOn() && waited < 2_000 &&
+                withContext(Dispatchers.Main) { !(sp.isPlaying && sp.playbackState == Player.STATE_READY) }
+            ) { delay(20); waited += 20 }
+            delay(250) // the reported position settles once output is running
+            val samples = (1..5).map {
+                withContext(Dispatchers.Main) { sp.currentPosition - primary.currentPosition }.also { delay(30) }
+            }
+            offset = samples.sorted()[2] // median: one late read must not cause a seek
+            if (kotlin.math.abs(offset) <= ALIGN_TOLERANCE_MS || !stillOn()) return offset
+            withContext(Dispatchers.Main) { sp.seekTo((sp.currentPosition - offset).coerceAtLeast(0)) }
+        }
+        return offset
     }
 
     /** Plain switch at the same position (used when paused or if lining up failed). */
@@ -1585,6 +1614,8 @@ object SongPlayer {
     // swept on an S-curve — like a real DJ mixer. When the blend finishes the secondary player
     // is promoted to primary and the media session is re-bound to it via [onPlayerSwapped].
     private const val CF_LPF_START_HZ = 20000f
+    // Close enough to blend without a flam or a jump (a few audio buffers).
+    private const val ALIGN_TOLERANCE_MS = 25L
     // Head start for resolving and buffering the next track before its crossfade.
     private const val CROSSFADE_LEAD_MS = 10_000L
     private const val CF_LPF_END_HZ = 200f
