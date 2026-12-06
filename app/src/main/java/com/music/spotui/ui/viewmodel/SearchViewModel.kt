@@ -16,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -85,40 +86,50 @@ class SearchViewModel @Inject constructor(
         searchJob?.cancel()
         searchJob = viewModelScope.launch(Dispatchers.IO) {
             delay(150) // short debounce for snappy real-time results
-            // YouTube Music searches the same text alongside Spotify; once both are in,
-            // the results are matched so a tap goes straight to the stream.
+            val t0 = System.currentTimeMillis()
+            if (query.isNotBlank()) publish(Response.Loading())
+            // Step 1: Spotify and YouTube Music search the same text at the same time.
             val ytHits = if (query.isNotBlank() && SongPlayer.searchMatchingOn()) async {
                 com.metrolist.innertube.YouTube.search(query, com.metrolist.innertube.YouTube.SearchFilter.FILTER_SONG)
                     .getOrNull()?.items?.filterIsInstance<com.metrolist.innertube.models.SongItem>().orEmpty()
+                    .also { android.util.Log.d(TAG, "'$query': YouTube ${it.size} hits in ${System.currentTimeMillis() - t0} ms") }
             } else null
-            var matched = false
-            repository.searchEverything(query).collect { result ->
-                if (!matched && result is Response.Success && result.data.songs.isNotEmpty()) {
-                    matched = true
-                    val songs = result.data.songs
-                    // Durations, explicit flags and metadata, so the early resolve matches as a tap would.
-                    currentSongState.registerForPlayback(songs)
-                    // Results show once YouTube is in and matched too, so every visible song is
-                    // ready to tap; a slow YouTube doesn't hold the list back past the timeout.
-                    ytHits?.let { yt ->
-                        withTimeoutOrNull(YT_WAIT_MS) { yt.await() }?.let { SongPlayer.matchSearchResults(songs, it, appContext) }
-                    }
-                    launch {
-                        // YouTube was slower than the timeout: match once it's in.
-                        ytHits?.takeIf { !it.isCompleted }?.let { SongPlayer.matchSearchResults(songs, it.await(), appContext) }
-                        // Typing on cancels this; only a settled list gets its streams resolved.
-                        delay(500)
-                        SongPlayer.prefetchSearch(songs.take(3), appContext)
+            val result = repository.searchEverything(query).first { it !is Response.Loading }
+            android.util.Log.d(TAG, "'$query': Spotify in ${System.currentTimeMillis() - t0} ms")
+            val songs = (result as? Response.Success)?.data?.songs.orEmpty()
+            // Step 2: match them. Step 3 (below): show. The list stays on the loading rows till then.
+            var matchedNow = false
+            if (songs.isNotEmpty()) {
+                // Durations, explicit flags and metadata, so matching and the early resolve score as a tap would.
+                currentSongState.registerForPlayback(songs)
+                ytHits?.let { yt ->
+                    // Only a stuck YouTube search gets past this; normally the match comes first.
+                    withTimeoutOrNull(YT_WAIT_MS) { yt.await() }?.let {
+                        SongPlayer.matchSearchResults(songs, it, appContext)
+                        matchedNow = true
                     }
                 }
-                _results.value = result
-                // Keep the legacy songs flow in sync for any remaining consumers.
-                _songs.value = when (result) {
-                    is Response.Success -> Response.Success(result.data.songs)
-                    is Response.Error -> Response.Error(result.error)
-                    is Response.Loading -> Response.Loading()
-                }
+                android.util.Log.d(TAG, "'$query': ${if (matchedNow) "matched" else "not matched yet"}, showing at ${System.currentTimeMillis() - t0} ms")
             }
+            publish(result)
+            if (songs.isEmpty()) return@launch
+            // YouTube was stuck past the timeout: match once it's in.
+            if (!matchedNow) ytHits?.let { SongPlayer.matchSearchResults(songs, it.await(), appContext) }
+            // Typing on cancels this; only a settled list gets its top streams resolved.
+            delay(500)
+            SongPlayer.prefetchSearch(songs.take(3), appContext)
         }
     }
+
+    private fun publish(result: Response<SearchResults>) {
+        _results.value = result
+        // Keep the legacy songs flow in sync for any remaining consumers.
+        _songs.value = when (result) {
+            is Response.Success -> Response.Success(result.data.songs)
+            is Response.Error -> Response.Error(result.error)
+            is Response.Loading -> Response.Loading()
+        }
+    }
+
+    private companion object { const val TAG = "Search" }
 }
