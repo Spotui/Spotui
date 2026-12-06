@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import com.music.spotui.di.SongPlayer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -77,6 +78,8 @@ class SearchViewModel @Inject constructor(
         currentSongState.updateSongState(coverUri, title, singer, playingState, songId, songIndex, album)
     }
 
+    private val YT_WAIT_MS = 2_500L
+
     fun search(query: String) {
         searchJob?.cancel()
         searchJob = viewModelScope.launch(Dispatchers.IO) {
@@ -94,8 +97,14 @@ class SearchViewModel @Inject constructor(
                     val songs = result.data.songs
                     // Durations, explicit flags and metadata, so the early resolve matches as a tap would.
                     currentSongState.registerForPlayback(songs)
+                    // Results show once YouTube is in and matched too, so every visible song is
+                    // ready to tap; a slow YouTube doesn't hold the list back past the timeout.
+                    ytHits?.let { yt ->
+                        withTimeoutOrNull(YT_WAIT_MS) { yt.await() }?.let { SongPlayer.matchSearchResults(songs, it, appContext) }
+                    }
                     launch {
-                        ytHits?.let { SongPlayer.matchSearchResults(songs, it.await(), appContext) }
+                        // YouTube was slower than the timeout: match once it's in.
+                        ytHits?.takeIf { !it.isCompleted }?.let { SongPlayer.matchSearchResults(songs, it.await(), appContext) }
                         // Typing on cancels this; only a settled list gets its streams resolved.
                         delay(500)
                         SongPlayer.prefetchSearch(songs.take(3), appContext)
