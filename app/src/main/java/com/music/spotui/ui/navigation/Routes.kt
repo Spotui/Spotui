@@ -25,6 +25,7 @@ sealed class Routes(
     object Settings : Routes(0, "Settings", "settings")
     object History : Routes(0, "History", "history")
     object Wrapped : Routes(0, "Wrapped", "wrapped")
+    object MornyeVerify : Routes(0, "MornyeVerify", "mornyeverify")
     object WrappedStory : Routes(0, "WrappedStory", "wrappedstory")
     object WrappedList : Routes(0, "WrappedList", "wrappedlist")
     object DeezerLogin : Routes(0, "DeezerLogin", "deezerlogin")

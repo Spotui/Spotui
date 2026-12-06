@@ -118,9 +118,10 @@ fun SpotifyLoginScreen(navController: NavController) {
         val needsSourceLogin = source == null ||
             (source == com.music.spotui.data.preferences.MusicSource.YOUTUBE_MUSIC &&
                 !com.music.spotui.data.preferences.isYoutubeLoggedIn(context))
-        val dest = if (needsSourceLogin) Routes.MusicSource.route else Routes.Home.route
-        navController.navigate(dest) {
-            popUpTo(Routes.Login.route) { inclusive = true }
+        if (needsSourceLogin) {
+            navController.navigate(Routes.MusicSource.route) { popUpTo(Routes.Login.route) { inclusive = true } }
+        } else {
+            finishOnboarding(navController, Routes.Login.route)
         }
     }
 

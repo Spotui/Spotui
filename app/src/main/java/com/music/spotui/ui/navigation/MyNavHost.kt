@@ -158,6 +158,14 @@ fun MyNavHost(
             SettingsScreen(navHostController)
         }
 
+        composable(Routes.MornyeVerify.route) {
+            LaunchedEffect(Unit) {
+                bottomBarState.value = false
+                bottomBarPlayerState.value = false
+            }
+            com.music.spotui.ui.screens.MornyeVerifyScreen(navHostController)
+        }
+
         composable(Routes.Wrapped.route) {
             LaunchedEffect(playerState) {
                 bottomBarState.value = true

@@ -85,9 +85,7 @@ fun DeezerLoginScreen(navController: NavController, next: String = "") {
                         delay(400)
                         when (next) {
                             "home" -> {
-                                navController.navigate(Routes.Home.route) {
-                                    popUpTo(Routes.MusicSource.route) { inclusive = true }
-                                }
+                                finishOnboarding(navController, Routes.MusicSource.route)
                             }
                             else -> navController.popBackStack()
                         }

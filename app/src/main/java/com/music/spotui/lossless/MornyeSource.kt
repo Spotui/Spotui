@@ -147,6 +147,9 @@ object MornyeSource {
 
     // ── Public API ──
 
+    /** Whether Tidal (the first source tried) has a live session, so no check is due. */
+    fun isVerified(context: Context): Boolean = session(context, (conf ?: defaults).tidal).authenticated
+
     /** "Tidal: verified until 22:39 · Qobuz: needs a check", for Settings. */
     fun sessionSummary(context: Context): String {
         val c = conf ?: defaults // no network here: the config loads on first use

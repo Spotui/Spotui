@@ -57,9 +57,7 @@ fun MusicSourceScreen(navController: NavController) {
             ) {
                 if (isYoutubeLoggedIn(context)) {
                     setPrimaryMusicSource(context, MusicSource.YOUTUBE_MUSIC)
-                    navController.navigate(Routes.Home.route) {
-                        popUpTo(Routes.MusicSource.route) { inclusive = true }
-                    }
+                    finishOnboarding(navController, Routes.MusicSource.route)
                 } else {
                     navController.navigate("${Routes.YouTubeLogin.route}?next=home")
                 }

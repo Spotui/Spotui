@@ -41,9 +41,7 @@ private const val DEEZER_PURPLE = 0xFFA238FF
 @Composable
 fun DeezerIntroScreen(navController: NavController) {
     val goHome: () -> Unit = {
-        navController.navigate(Routes.Home.route) {
-            popUpTo(Routes.DeezerIntro.route) { inclusive = true }
-        }
+        finishOnboarding(navController, Routes.DeezerIntro.route)
     }
 
     Box(
