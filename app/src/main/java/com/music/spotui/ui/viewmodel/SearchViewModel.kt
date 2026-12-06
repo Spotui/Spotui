@@ -81,6 +81,7 @@ class SearchViewModel @Inject constructor(
 
     // Only a safety net for a stuck YouTube search; results normally wait for the match.
     private val YT_WAIT_MS = 6_000L
+    private val PREFETCH_WAIT_MS = 4_000L
 
     fun search(query: String) {
         searchJob?.cancel()
@@ -97,7 +98,8 @@ class SearchViewModel @Inject constructor(
             val result = repository.searchEverything(query).first { it !is Response.Loading }
             android.util.Log.d(TAG, "'$query': Spotify in ${System.currentTimeMillis() - t0} ms")
             val songs = (result as? Response.Success)?.data?.songs.orEmpty()
-            // Step 2: match them. Step 3 (below): show. The list stays on the loading rows till then.
+            // Step 2: match them. Step 3: get the top streams ready. Step 4: show.
+            // The list stays on the loading rows till then, so the first tap plays at once.
             var matchedNow = false
             if (songs.isNotEmpty()) {
                 // Durations, explicit flags and metadata, so matching and the early resolve score as a tap would.
@@ -109,15 +111,15 @@ class SearchViewModel @Inject constructor(
                         matchedNow = true
                     }
                 }
-                android.util.Log.d(TAG, "'$query': ${if (matchedNow) "matched" else "not matched yet"}, showing at ${System.currentTimeMillis() - t0} ms")
+                android.util.Log.d(TAG, "'$query': ${if (matchedNow) "matched" else "not matched yet"} at ${System.currentTimeMillis() - t0} ms")
+                val prefetch = async { SongPlayer.prefetchSearch(songs.take(3), appContext) }
+                // A slow source doesn't hold the list back for long; the prefetch carries on after.
+                val ready = withTimeoutOrNull(PREFETCH_WAIT_MS) { prefetch.await() } != null
+                android.util.Log.d(TAG, "'$query': streams ${if (ready) "ready" else "still loading"}, showing at ${System.currentTimeMillis() - t0} ms")
             }
             publish(result)
-            if (songs.isEmpty()) return@launch
             // YouTube was stuck past the timeout: match once it's in.
-            if (!matchedNow) ytHits?.let { SongPlayer.matchSearchResults(songs, it.await(), appContext) }
-            // Typing on cancels this; only a settled list gets its top streams resolved.
-            delay(500)
-            SongPlayer.prefetchSearch(songs.take(3), appContext)
+            if (songs.isNotEmpty() && !matchedNow) ytHits?.let { SongPlayer.matchSearchResults(songs, it.await(), appContext) }
         }
     }
 
