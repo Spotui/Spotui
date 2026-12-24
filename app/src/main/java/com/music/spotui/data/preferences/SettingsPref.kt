@@ -31,6 +31,8 @@ private const val KEY_WEB_PLAYBACK = "web_playback_enabled"
 private const val KEY_VIDEO_FALLBACK = "video_fallback_enabled"
 private const val KEY_LIBRARY_GRID = "library_grid_view"
 private const val KEY_LYRIC_TRANSLATE_LANG = "lyric_translate_lang"
+private const val KEY_NORMALIZE_VOLUME = "normalize_volume"
+private const val KEY_VOLUME_LEVEL = "volume_normalization_level"
 
 /** Off (0s) … 12s. 0 disables crossfade. */
 const val CROSSFADE_MIN_MS = 0
@@ -149,6 +151,13 @@ fun currentStreamingQuality(c: Context): StreamQuality {
     val isMetered = cm?.isActiveNetworkMetered ?: false
     return if (isMetered) getCellularQuality(c) else getWifiQuality(c)
 }
+
+/** Spotify volume normalization standard: normalize all tracks to -14 LUFS. */
+fun isNormalizeVolumeEnabled(c: Context): Boolean = prefs(c).getBoolean(KEY_NORMALIZE_VOLUME, true)
+fun setNormalizeVolumeEnabled(c: Context, v: Boolean) = prefs(c).edit().putBoolean(KEY_NORMALIZE_VOLUME, v).apply()
+
+fun getLoudnessLevel(c: Context): String = prefs(c).getString(KEY_VOLUME_LEVEL, "NORMAL").orEmpty()
+fun setLoudnessLevel(c: Context, level: String) = prefs(c).edit().putString(KEY_VOLUME_LEVEL, level).apply()
 
 private const val KEY_CHRISTMAS = "christmas_theme"
 

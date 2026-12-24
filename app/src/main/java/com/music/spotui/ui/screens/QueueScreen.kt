@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
@@ -33,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,11 +42,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,14 +57,17 @@ import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
 import com.bumptech.glide.integration.compose.placeholder
 import com.music.spotui.R
+import com.music.spotui.data.entity.ShuffleMode
 import com.music.spotui.di.SongPlayer
-import com.music.spotui.ui.theme.AppPalette
+import com.music.spotui.ui.components.ExplicitBadge
+import com.music.spotui.ui.components.SpotifySleepTimerSheet
+import com.music.spotui.ui.theme.SpotifyGreen
 import com.music.spotui.ui.viewmodel.PlayerViewModel
 
 /**
- * The "play queue" — the track that's playing now plus everything coming up
- * (Spotify's Queue view). Tapping an upcoming track jumps straight to it;
- * dragging the handle reorders it; swiping a row removes it.
+ * Spotify-identical Queue screen (Screenshot 3).
+ * Top grab handle, Now Playing card with Spotify Green title & play button,
+ * drag reorder handles, and bottom floating dual action cards ([⇄ Shuffle] and [⏱ Timer]).
  */
 @OptIn(ExperimentalGlideComposeApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -75,10 +80,18 @@ fun QueueScreen(navController: NavController) {
     val upcoming = if (queue.isNotEmpty()) queue.drop(curIdx + 1) else emptyList()
     val current = queue.getOrNull(curIdx)
 
-    // Drag-to-reorder state: which upcoming row is dragged and its live offset.
+    val autoplaySuggestions by playerViewModel.autoplaySuggestions
+    val autoplayEnabled = playerViewModel.autoplayEnabled.value
+
+    androidx.compose.runtime.LaunchedEffect(currentId) {
+        playerViewModel.refreshAutoplay()
+    }
+
     var draggingId by remember { mutableIntStateOf(-1) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
+
+    var showSleepTimer by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -86,54 +99,149 @@ fun QueueScreen(navController: NavController) {
             .background(Color(0xFF121212))
             .statusBarsPadding()
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        // Top grab handle pill (Screenshot 3)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp, 8.dp)
+                .padding(top = 10.dp, bottom = 4.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = "Close",
-                tint = Color.White,
+            Box(
                 modifier = Modifier
-                    .size(28.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { navController.navigateUp() }
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF404040))
+                    .clickable { navController.navigateUp() }
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Text("Queue", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+
+        // Header: Queue title + Playing context
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Text("Queue", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            val contextTitle = playerViewModel.currentSongAlbum.value.ifBlank { "Now Playing" }
+            Text(
+                "Playing $contextTitle",
+                color = Color(0xFFA7A7A7),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Normal,
+                modifier = Modifier.padding(top = 2.dp)
+            )
         }
 
         LazyColumn(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
             modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding()
+                .weight(1f)
+                .fillMaxWidth()
         ) {
-            current?.let {
+            current?.let { nowPlayingSong ->
                 item {
-                    Text(
-                        "Now playing",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 6.dp)
-                    )
-                    QueueRow(song = it, highlight = true, onClick = {}, isDragging = false, dragOffsetY = 0f)
+                    val isPlaying = playerViewModel.currentSongPlayingState.value
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                        ) {
+                            GlideImage(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                model = nowPlayingSong.coverUri,
+                                failure = placeholder(R.drawable.placeholder),
+                                contentScale = ContentScale.Crop,
+                                contentDescription = ""
+                            )
+                            Column(modifier = Modifier.padding(start = 12.dp).weight(1f)) {
+                                Text(
+                                    text = "… ${nowPlayingSong.title}",
+                                    color = SpotifyGreen,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = nowPlayingSong.singer,
+                                    color = Color(0xFFA7A7A7),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        // Circular play / pause button on right (36dp, Screenshot 3)
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .clickable {
+                                    if (isPlaying) {
+                                        SongPlayer.pause()
+                                        playerViewModel.updateSongState(
+                                            nowPlayingSong.coverUri,
+                                            nowPlayingSong.title,
+                                            nowPlayingSong.singer,
+                                            false,
+                                            nowPlayingSong.id,
+                                            curIdx,
+                                            nowPlayingSong.album
+                                        )
+                                    } else {
+                                        SongPlayer.play()
+                                        playerViewModel.updateSongState(
+                                            nowPlayingSong.coverUri,
+                                            nowPlayingSong.title,
+                                            nowPlayingSong.singer,
+                                            true,
+                                            nowPlayingSong.id,
+                                            curIdx,
+                                            nowPlayingSong.album
+                                        )
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painter = if (isPlaying) painterResource(R.drawable.ic_playing) else painterResource(R.drawable.play_svgrepo_com),
+                                tint = Color.Black,
+                                modifier = Modifier.size(16.dp),
+                                contentDescription = if (isPlaying) "Pause" else "Play"
+                            )
+                        }
+                    }
                 }
             }
+
             if (upcoming.isNotEmpty()) {
                 item {
-                    Text(
-                        "Next up",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(16.dp, 18.dp, 16.dp, 6.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_player_shuffle),
+                            tint = Color(0xFFA7A7A7),
+                            modifier = Modifier.size(16.dp),
+                            contentDescription = ""
+                        )
+                        Text(
+                            "Shuffling from:",
+                            color = Color(0xFFA7A7A7),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(start = 6.dp)
+                        )
+                    }
                 }
                 itemsIndexed(upcoming, key = { _, s -> s.id }) { upIdx, song ->
                     val isDragging = draggingId == song.id
@@ -188,7 +296,117 @@ fun QueueScreen(navController: NavController) {
                     )
                 }
             }
+
+            // Autoplay recommendations
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp, 24.dp, 16.dp, 8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Autoplay similar songs", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("Keep the music going when queue ends", color = Color(0xFFAAAAAA), fontSize = 12.sp)
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = autoplayEnabled,
+                        onCheckedChange = { playerViewModel.setAutoplayEnabled(it) },
+                        colors = androidx.compose.material3.SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = SpotifyGreen,
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = Color(0xFF333333),
+                        )
+                    )
+                }
+            }
+
+            if (autoplayEnabled && autoplaySuggestions.isNotEmpty()) {
+                itemsIndexed(autoplaySuggestions, key = { _, s -> "auto_${s.id}" }) { _, song ->
+                    QueueRow(
+                        song = song,
+                        highlight = false,
+                        showDragHandle = false,
+                        badge = "Recommended",
+                        onClick = {
+                            playerViewModel.playAutoplayTrack(song, context)
+                        },
+                    )
+                }
+            }
         }
+
+        // Bottom floating dual cards (Screenshot 3: Shuffle and Timer)
+        val isShuffleOn = playerViewModel.shuffleMode.value != ShuffleMode.OFF
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Shuffle Card
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF242424))
+                    .clickable { playerViewModel.cycleShuffleMode() },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_player_shuffle),
+                        tint = if (isShuffleOn) SpotifyGreen else Color(0xFFB3B3B3),
+                        modifier = Modifier.size(20.dp),
+                        contentDescription = "Shuffle"
+                    )
+                    Text(
+                        "Shuffle",
+                        color = if (isShuffleOn) SpotifyGreen else Color(0xFFB3B3B3),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+            }
+
+            // Timer Card
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF242424))
+                    .clickable { showSleepTimer = true },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_settings),
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                        contentDescription = "Timer"
+                    )
+                    Text(
+                        "Timer",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showSleepTimer) {
+        SpotifySleepTimerSheet(onDismiss = { showSleepTimer = false })
     }
 }
 
@@ -200,6 +418,8 @@ private fun QueueRow(
     onClick: () -> Unit,
     isDragging: Boolean = false,
     dragOffsetY: Float = 0f,
+    showDragHandle: Boolean = true,
+    badge: String? = null,
     onDragStart: () -> Unit = {},
     onDragEnd: () -> Unit = {},
     onDragDelta: (Float) -> Unit = {},
@@ -231,27 +451,43 @@ private fun QueueRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = song.title,
-                color = if (highlight) Color(AppPalette.toArgb()) else Color.White,
-                fontSize = 16.sp,
+                color = if (highlight) SpotifyGreen else Color.White,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = song.singer,
-                color = Color.Gray,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ExplicitBadge(modifier = Modifier.padding(end = 6.dp))
+                if (song.isSmartRecommendation || badge != null) {
+                    val label = if (song.isSmartRecommendation) "Smart" else (badge ?: "Recommended")
+                    Text(
+                        text = label,
+                        color = SpotifyGreen,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .background(Color(0xFF1E3A24), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
+                Text(
+                    text = song.singer,
+                    color = Color(0xFFA7A7A7),
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-        if (!highlight) {
+        if (!highlight && showDragHandle) {
             Icon(
                 imageVector = Icons.Default.Menu,
                 contentDescription = "Reorder",
-                tint = Color(0xFFB3B3B3),
+                tint = Color(0xFF4A4A4A),
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(24.dp)
                     .pointerInput(song.id) {
                         detectDragGestures(
                             onDragStart = { onDragStart() },

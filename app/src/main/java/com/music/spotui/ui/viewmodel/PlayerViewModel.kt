@@ -76,6 +76,35 @@ class PlayerViewModel @Inject constructor(private val currentSongState: CurrentS
     val repeatState = currentSongState.repeat
     val likeState = currentSongState.likeState
 
+    val repeatMode = currentSongState.repeatMode
+    val shuffleMode = currentSongState.shuffleMode
+    val autoplaySuggestions = currentSongState.autoplaySuggestions
+    val autoplayEnabled = currentSongState.autoplayEnabled
+
+    fun cycleRepeatMode(): com.music.spotui.data.entity.RepeatMode = currentSongState.cycleRepeatMode()
+    fun cycleShuffleMode(): com.music.spotui.data.entity.ShuffleMode =
+        currentSongState.cycleShuffleMode(repository, viewModelScope)
+
+    fun setAutoplayEnabled(enabled: Boolean) {
+        currentSongState.autoplayEnabled.value = enabled
+        autoplayRadioEnabled = enabled
+    }
+
+    fun playAutoplayTrack(song: SongsModel, context: Context) {
+        val q = currentSongState.queue.value.toMutableList()
+        if (q.none { it.id == song.id }) {
+            q.add(song)
+            currentSongState.updateQueue(q)
+        }
+        val idx = q.indexOfFirst { it.id == song.id }
+        updateSongState(song.coverUri, song.title, song.singer, true, song.id, idx, song.album)
+        SongPlayer.playSong(song.url, context)
+    }
+
+    fun refreshAutoplay() {
+        currentSongState.fetchAutoplaySuggestions(repository, viewModelScope)
+    }
+
 
     private val _songs : MutableStateFlow<Response<List<SongsModel>>> = MutableStateFlow(Response.Loading())
     val songs : StateFlow<Response<List<SongsModel>>> = _songs
@@ -131,17 +160,47 @@ class PlayerViewModel @Inject constructor(private val currentSongState: CurrentS
         if (queueSongs.isEmpty()) return
         // A crossfade is already advancing the queue itself — don't double-skip.
         if (SongPlayer.isCrossfadeActive()) return
+
+        if (currentSongState.repeatMode.value == com.music.spotui.data.entity.RepeatMode.ONE) {
+            val curId = currentSongId.value
+            val curSong = queueSongs.firstOrNull { it.id == curId } ?: queueSongs.first()
+            SongPlayer.seekTo(0)
+            SongPlayer.playSong(curSong.url, context)
+            return
+        }
+
         val cur = currentPositionIn(queueSongs)
         // Top up the queue with Spotify recommendations as we approach the end.
         maybeExtendRadio(queueSongs, cur)
-        if (cur >= queueSongs.size - 1 && autoplayRadioEnabled) {
-            // End of the queue (e.g. a single). Don't loop back to the start —
-            // wait for the radio fetch kicked off above to append tracks and
-            // continue into them, like Spotify's autoplay.
-            continueIntoRadio(queueSongs, context)
-            return
+
+        if (cur >= queueSongs.size - 1) {
+            if (currentSongState.repeatMode.value == com.music.spotui.data.entity.RepeatMode.ALL) {
+                val nextSong = queueSongs[0]
+                updateSongState(nextSong.coverUri, nextSong.title, nextSong.singer, true, nextSong.id, 0, nextSong.album)
+                SongPlayer.playSong(nextSong.url, context)
+                return
+            }
+
+            if (autoplayRadioEnabled) {
+                // If we already have pre-fetched autoplay suggestions, consume immediately
+                val nextAutoplay = currentSongState.consumeNextAutoplay()
+                if (nextAutoplay != null) {
+                    val updatedQ = queueSongs + nextAutoplay
+                    currentSongState.updateQueue(updatedQ)
+                    updateSongState(nextAutoplay.coverUri, nextAutoplay.title, nextAutoplay.singer, true, nextAutoplay.id, queueSongs.size, nextAutoplay.album)
+                    SongPlayer.playSong(nextAutoplay.url, context)
+                    return
+                }
+                continueIntoRadio(queueSongs, context)
+                return
+            } else {
+                // Autoplay off, repeat off -> stop at end of queue
+                SongPlayer.stop()
+                currentSongState.updatePlayingState(false)
+                return
+            }
         }
-        val nextIdx = if (cur < queueSongs.size - 1) cur + 1 else 0
+        val nextIdx = cur + 1
         val nextSong = queueSongs[nextIdx]
         updateSongState(
             nextSong.coverUri,

@@ -3,9 +3,17 @@ package com.music.spotui.ui.navigation
 import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -27,6 +35,7 @@ import com.music.spotui.ui.screens.DeezerIntroScreen
 import com.music.spotui.ui.screens.MusicSourceScreen
 import com.music.spotui.ui.screens.YouTubeLoginScreen
 import com.music.spotui.ui.screens.LocalFilesScreen
+import com.music.spotui.ui.screens.ScannerScreen
 import com.music.spotui.ui.screens.DownloadsScreen
 import com.music.spotui.ui.screens.HistoryScreen
 import com.music.spotui.ui.screens.HomeScreen
@@ -84,11 +93,31 @@ fun MyNavHost(
     NavHost(
         navController = navHostController,
         startDestination = startDestination,
-        // Quick fade between screens instead of the default slide/scale animations.
-        enterTransition = { fadeIn(animationSpec = tween(150)) },
-        exitTransition = { fadeOut(animationSpec = tween(150)) },
-        popEnterTransition = { fadeIn(animationSpec = tween(150)) },
-        popExitTransition = { fadeOut(animationSpec = tween(150)) },
+        // Spotify native horizontal slide motion for content screens
+        enterTransition = {
+            slideInHorizontally(
+                initialOffsetX = { it },
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+            ) + fadeIn(tween(250))
+        },
+        exitTransition = {
+            slideOutHorizontally(
+                targetOffsetX = { -it / 4 },
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+            ) + fadeOut(tween(200))
+        },
+        popEnterTransition = {
+            slideInHorizontally(
+                initialOffsetX = { -it / 4 },
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+            ) + fadeIn(tween(200))
+        },
+        popExitTransition = {
+            slideOutHorizontally(
+                targetOffsetX = { it },
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+            ) + fadeOut(tween(250))
+        },
     ){
         composable(Routes.Login.route){
             LaunchedEffect(Unit) {
@@ -97,28 +126,61 @@ fun MyNavHost(
             }
             SpotifyLoginScreen(navHostController)
         }
-        composable(Routes.Home.route){
+        composable(
+            route = Routes.Home.route,
+            enterTransition = { fadeIn(tween(200)) },
+            exitTransition = { fadeOut(tween(150)) }
+        ){
             LaunchedEffect(playerState) {
                 bottomBarState.value = true
                 bottomBarPlayerState.value = playerState != ""
             }
-                HomeScreen(navHostController)
+            HomeScreen(navHostController)
         }
-        composable(Routes.Search.route){
+        composable(
+            route = Routes.Search.route,
+            enterTransition = { fadeIn(tween(200)) },
+            exitTransition = { fadeOut(tween(150)) }
+        ){
             LaunchedEffect(playerState) {
                 bottomBarState.value = true
                 bottomBarPlayerState.value = playerState != ""
             }
             SearchScreen(navHostController)
         }
-        composable(Routes.Library.route) {
+        composable(
+            route = Routes.Library.route,
+            enterTransition = { fadeIn(tween(200)) },
+            exitTransition = { fadeOut(tween(150)) }
+        ){
             LaunchedEffect(playerState) {
                 bottomBarState.value = true
                 bottomBarPlayerState.value = playerState != ""
             }
             LibraryScreen(navHostController)
         }
-        composable(Routes.Player.route){
+        composable(
+            route = Routes.Player.route,
+            enterTransition = {
+                slideInVertically(
+                    initialOffsetY = { it },
+                    animationSpec = tween(350, easing = FastOutSlowInEasing)
+                ) + fadeIn(tween(200))
+            },
+            exitTransition = {
+                slideOutVertically(
+                    targetOffsetY = { it },
+                    animationSpec = tween(300, easing = FastOutLinearInEasing)
+                ) + fadeOut(tween(200))
+            },
+            popEnterTransition = { fadeIn(tween(150)) },
+            popExitTransition = {
+                slideOutVertically(
+                    targetOffsetY = { it },
+                    animationSpec = tween(300, easing = FastOutLinearInEasing)
+                ) + fadeOut(tween(200))
+            }
+        ){
             LaunchedEffect(playerState) {
                 bottomBarState.value = false
                 bottomBarPlayerState.value = playerState != ""
@@ -126,7 +188,27 @@ fun MyNavHost(
             PlayerScreen(navHostController)
         }
 
-        composable(Routes.Queue.route){
+        composable(
+            route = Routes.Queue.route,
+            enterTransition = {
+                slideInVertically(
+                    initialOffsetY = { it },
+                    animationSpec = tween(320, easing = FastOutSlowInEasing)
+                ) + fadeIn(tween(200))
+            },
+            exitTransition = {
+                slideOutVertically(
+                    targetOffsetY = { it },
+                    animationSpec = tween(280, easing = FastOutLinearInEasing)
+                ) + fadeOut(tween(200))
+            },
+            popExitTransition = {
+                slideOutVertically(
+                    targetOffsetY = { it },
+                    animationSpec = tween(280, easing = FastOutLinearInEasing)
+                ) + fadeOut(tween(200))
+            }
+        ){
             LaunchedEffect(playerState) {
                 bottomBarState.value = false
                 bottomBarPlayerState.value = false
@@ -246,6 +328,14 @@ fun MyNavHost(
                 bottomBarPlayerState.value = playerState != ""
             }
             LocalFilesScreen(navHostController)
+        }
+
+        composable(Routes.Scanner.route) {
+            LaunchedEffect(Unit) {
+                bottomBarState.value = false
+                bottomBarPlayerState.value = false
+            }
+            ScannerScreen(navHostController)
         }
 
         composable(

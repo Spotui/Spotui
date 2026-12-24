@@ -2,13 +2,26 @@ package com.music.spotui.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val Purple80 = Color(0xFFD0BCFF)
-val PurpleGrey80 = Color(0xFFCCC2DC)
-val Pink80 = Color(0xFFEFB8C8)
+// Spotify Canonical Color Tokens
+val SpotifyGreen = Color(0xFF1ED760)
+val SpotifyGreenDark = Color(0xFF1DB954)
+val SpotifyBlack = Color(0xFF121212)
+val SpotifyPureBlack = Color(0xFF000000)
+val SpotifyElevatedDark = Color(0xFF1E1E1E)
+val SpotifyMediumGrey = Color(0xFF2A2A2A)
+val SpotifyCardBackground = Color(0xFF242424)
+val SpotifyLightGrey = Color(0xFFB3B3B3)
+val SpotifySubtext = Color(0xFFA7A7A7)
 
-val Purple40 = Color(0xFF6650a4)
-val PurpleGrey40 = Color(0xFF625b71)
-val Pink40 = Color(0xFF7D5260)
-val AppBackground = Color(0xFF0B0B0F)
-val GridBackground = Color(0xFF2A2A2A)
-val AppPalette = Color(0xFF618DFF)
+// Legacy compatibility aliases - pointing strictly to Spotify design tokens
+val AppBackground = SpotifyBlack
+val GridBackground = SpotifyCardBackground
+val AppPalette = SpotifyGreen
+
+val Purple80 = SpotifyGreen
+val PurpleGrey80 = SpotifyLightGrey
+val Pink80 = SpotifyGreenDark
+
+val Purple40 = SpotifyGreenDark
+val PurpleGrey40 = SpotifyMediumGrey
+val Pink40 = SpotifyGreen

@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.music.spotui.ui.components.MiniPlayer
@@ -59,21 +60,24 @@ fun MainBottomNavigation(navController: NavHostController, bottomBarState: Mutab
         content = {
             Box(
                 contentAlignment = Alignment.BottomCenter,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.Black
-                            ),
-                            startY = 0f
-                        )
-                    )
+                modifier = Modifier.fillMaxWidth()
             ) {
-
-                Column(modifier = Modifier.navigationBarsPadding()) {
-
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color(0xCC000000),
+                                    Color(0xFF000000),
+                                    Color(0xFF000000)
+                                ),
+                                startY = 0f
+                            )
+                        )
+                        .navigationBarsPadding()
+                ) {
                     AnimatedVisibility(
                         visible = bottomBarPlayerState.value,
                         enter = slideInVertically(initialOffsetY = { it }),
@@ -83,39 +87,31 @@ fun MainBottomNavigation(navController: NavHostController, bottomBarState: Mutab
                         }
                     )
 
-
-
                     NavigationBar(
-                        modifier = Modifier
-                            .offset(y = 10.dp)
-                            .padding(30.dp, 0.dp)
-                            .fillMaxWidth(),
-                        containerColor = Color.Transparent,
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = Color.Black,
                         windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0)
                     ) {
                         val navStack by navController.currentBackStackEntryAsState()
                         val currentRoute = navStack?.destination?.route
 
                         navItems.forEach { item ->
+                            val isSelected = currentRoute == item.route
                             NavigationBarItem(
-                                selected = currentRoute == item.route,
+                                selected = isSelected,
                                 icon = {
                                     Icon(
-                                        painter = painterResource(
-                                            id = item.icon
-                                        ), contentDescription = "home"
+                                        painter = painterResource(id = item.icon),
+                                        contentDescription = item.label
                                     )
                                 },
                                 label = {
-                                    if (currentRoute == item.route) {
-                                        Text(color = Color.White, text = item.label, fontSize = 11.sp)
-                                    } else {
-                                        Text(
-                                            color = Color.Gray,
-                                            text = item.label,
-                                            fontSize = 11.sp
-                                        )
-                                    }
+                                    Text(
+                                        color = if (isSelected) Color.White else Color(0xFFB3B3B3),
+                                        text = item.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
                                 },
                                 onClick = {
                                     navController.navigate(item.route) {
@@ -130,20 +126,13 @@ fun MainBottomNavigation(navController: NavHostController, bottomBarState: Mutab
                                 interactionSource = NoRippleInteractionSource(),
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = Color.White,
-                                    unselectedIconColor = Color.Gray,
+                                    unselectedIconColor = Color(0xFFB3B3B3),
                                     indicatorColor = Color.Transparent
                                 )
                             )
-
                         }
                     }
-
-
-
                 }
-
-
-
             }
         }
     )

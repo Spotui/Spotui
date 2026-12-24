@@ -56,6 +56,7 @@ object YTPlayerUtils {
         TVHTML5,
         IOS,
         IOS_RECENT,
+        TVHTML5,
         MOBILE,
     )
     data class PlaybackData(

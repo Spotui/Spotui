@@ -2,6 +2,9 @@ package com.music.spotui.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,8 +34,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.graphics.Brush
+import com.music.spotui.ui.components.SpotifyProfileDrawer
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -82,6 +88,7 @@ import com.music.spotui.ui.navigation.artistRoute
 import com.music.spotui.ui.navigation.playlistRoute
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.AppPalette
+import com.music.spotui.ui.theme.SpotifyGreen
 import com.music.spotui.ui.viewmodel.LibraryViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -97,43 +104,55 @@ fun LibraryScreen(navController: NavController) {
     var gridView by remember { mutableStateOf(isLibraryGridView(context)) }
     var searchActive by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    val filterChips = listOf("Playlists", "Podcasts", "Albums", "Artists", "Downloaded")
+    var selectedFilter by remember { mutableStateOf("Playlists") }
 
-    if (showAccount) {
-        AccountSheet(
-            account = (account as? Response.Success)?.data ?: AccountModel(),
-            navController = navController,
-            onDismiss = { showAccount = false },
-        )
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(AppBackground.toArgb()))
-            .statusBarsPadding()
-    ) {
-        // Header: title + account avatar. Built by hand (rather than a fixed-height
-        // TopAppBar) so the title isn't clipped under the status bar.
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(AppBackground.toArgb()))
+                .statusBarsPadding()
+        ) {
+        // Spotify Header: Avatar on left, "Your Library" title, Search and Add on right (Screenshot 5)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp, 12.dp, 16.dp, 8.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFE8622C))
+                    .clickable { showAccount = true },
+                contentAlignment = Alignment.Center
+            ) {
+                val avatar = (account as? Response.Success)?.data?.imageUrl.orEmpty()
+                val name = (account as? Response.Success)?.data?.name.orEmpty()
+                val initial = name.firstOrNull()?.uppercaseChar()?.toString() ?: "A"
+                if (avatar.isNotBlank()) {
+                    AccountAvatar(avatar, 32.dp)
+                } else {
+                    Text(initial, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+            }
+
             Text(
                 text = "Your Library",
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-                fontSize = 22.sp,
-                modifier = Modifier.weight(1f),
+                fontSize = 24.sp,
+                modifier = Modifier.padding(start = 12.dp).weight(1f),
             )
+
             Icon(
                 imageVector = Icons.Default.Search,
                 contentDescription = "Search library",
-                tint = if (searchActive) Color(AppPalette.toArgb()) else Color.White,
+                tint = if (searchActive) SpotifyGreen else Color.White,
                 modifier = Modifier
-                    .padding(end = 14.dp)
-                    .size(22.dp)
+                    .size(24.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -142,37 +161,82 @@ fun LibraryScreen(navController: NavController) {
                         if (!searchActive) searchQuery = ""
                     },
             )
-            Box(
+            Spacer(Modifier.width(18.dp))
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = "Add",
+                tint = Color.White,
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF3A3A3A))
-                    .clickable { showAccount = true },
-                contentAlignment = Alignment.Center
-            ) {
-                val avatar = (account as? Response.Success)?.data?.imageUrl.orEmpty()
-                if (avatar.isNotBlank()) {
-                    AccountAvatar(avatar, 34.dp)
-                } else {
-                    Icon(Icons.Default.Person, contentDescription = "Account", tint = Color.White, modifier = Modifier.size(20.dp))
+                    .size(26.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        navController.navigate(Routes.Search.route)
+                    },
+            )
+        }
+
+        // Spotify Filter Chips (Screenshot 5: Playlists, Podcasts, Albums, Artists, Downloaded)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            filterChips.forEach { chip ->
+                val isSelected = selectedFilter == chip
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (isSelected) Color(0xFF2A2A2A) else Color(0xFF1E1E1E))
+                        .clickable {
+                            selectedFilter = if (isSelected) "" else chip
+                        }
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = chip,
+                        color = if (isSelected) Color.White else Color(0xFFB3B3B3),
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                    )
                 }
             }
         }
 
-        // Grid/list switch, like the icon at the top-right of Spotify's library.
+        // Spotify Sort & View row (Screenshot 5: ⇅ Recents on left, Grid view icon on right)
+        val sortOptions = listOf("Recents", "Recently added", "Alphabetical", "Creator")
+        var sortIndex by remember { mutableStateOf(0) }
+
         Row(
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp, 0.dp, 16.dp, 4.dp)
+                .padding(horizontal = 16.dp, vertical = 6.dp)
         ) {
-            Spacer(modifier = Modifier.weight(1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clickable {
+                    sortIndex = (sortIndex + 1) % sortOptions.size
+                }
+            ) {
+                Text(
+                    text = "⇅  ${sortOptions[sortIndex]}",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
             Icon(
                 painter = painterResource(if (gridView) R.drawable.ic_view_list else R.drawable.ic_view_grid),
                 contentDescription = if (gridView) "Show as list" else "Show as grid",
                 tint = Color.White,
                 modifier = Modifier
-                    .size(18.dp)
+                    .size(20.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -230,18 +294,40 @@ fun LibraryScreen(navController: NavController) {
             is Response.Loading -> LibrarySkeleton(PaddingValues(0.dp))
             is Response.Success -> {
                 val allEntries = (entries as Response.Success).data
-                val filteredEntries = if (searchQuery.isBlank()) allEntries
-                    else allEntries.filter {
-                        it.name.contains(searchQuery, ignoreCase = true) ||
-                        it.subtitle.contains(searchQuery, ignoreCase = true)
+                val filteredEntries = allEntries.filter { entry ->
+                    val matchesSearch = searchQuery.isBlank() ||
+                        entry.name.contains(searchQuery, ignoreCase = true) ||
+                        entry.subtitle.contains(searchQuery, ignoreCase = true)
+                    val matchesFilter = when (selectedFilter) {
+                        "Playlists" -> entry.isPlaylist
+                        "Albums" -> !entry.isPlaylist
+                        "Downloaded" -> entry.spotifyId == Api.DOWNLOADS_ID
+                        "Podcasts" -> false
+                        "Artists" -> false
+                        else -> true
                     }
-                val filteredArtists = if (searchQuery.isBlank()) followedArtists
+                    matchesSearch && matchesFilter
+                }
+                val filteredArtists = if (selectedFilter in listOf("Playlists", "Albums", "Downloaded", "Podcasts")) {
+                    emptyList()
+                } else {
+                    if (searchQuery.isBlank()) followedArtists
                     else followedArtists.filter { it.name.contains(searchQuery, ignoreCase = true) }
+                }
                 if (gridView) LibraryGridScreen(PaddingValues(0.dp), filteredEntries, filteredArtists, navController)
                 else SumUpLibraryScreen(PaddingValues(0.dp), filteredEntries, filteredArtists, navController)
             }
             else -> Box(modifier = Modifier.padding(20.dp, 100.dp)) { Snackbar(showMessage = "Couldn't load your library") }
         }
+    }
+
+    val accountModel = (account as? Response.Success)?.data ?: Api.HomeCache.account ?: AccountModel()
+    SpotifyProfileDrawer(
+        account = accountModel,
+        visible = showAccount,
+        navController = navController,
+        onDismiss = { showAccount = false },
+    )
     }
 }
 
@@ -273,68 +359,10 @@ fun SumUpLibraryScreen(
         modifier = Modifier
             .fillMaxSize()
             .padding(padding)
-            .background(Color(0xFF0E0E13))
+            .background(com.music.spotui.ui.theme.SpotifyBlack)
     ) {
-        // Listening history & stats entry.
-        item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp, 6.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { navController.navigate(Routes.History.route) }
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(55.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFF27856A)),
-                ) {
-                    Icon(Icons.Default.DateRange, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                }
-                Column(modifier = Modifier.padding(start = 12.dp)) {
-                    Text(text = "Listening history", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text(text = "Your plays and stats", color = Color.Gray, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-        }
-        // Local files (imported device audio) entry.
-        item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp, 6.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { navController.navigate(Routes.LocalFiles.route) }
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(55.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFF3B5BA5)),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_library_big),
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
-                Column(modifier = Modifier.padding(start = 12.dp)) {
-                    Text(text = "Local files", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text(text = "Music imported from this device", color = Color.Gray, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-        }
         items(entries) { entry ->
+            val isLikedSongs = entry.name == "Liked Songs" || entry.spotifyId == Api.LIKED_SONGS_ID
             Row(
                 horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically,
@@ -346,17 +374,54 @@ fun SumUpLibraryScreen(
                         indication = null
                     ) { openLibraryEntry(entry, navController) }
             ) {
-                GlideImage(
-                    modifier = Modifier
-                        .size(55.dp)
-                        .clip(RoundedCornerShape(if (entry.isPlaylist) 6.dp else 4.dp)),
-                    model = entry.coverUri,
-                    contentScale = ContentScale.Crop,
-                    contentDescription = ""
-                )
+                if (isLikedSongs) {
+                    Box(
+                        modifier = Modifier
+                            .size(55.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(Color(0xFF450AF5), Color(0xFF8E8EE5)),
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Favorite,
+                            contentDescription = "Liked Songs",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                } else {
+                    GlideImage(
+                        modifier = Modifier
+                            .size(55.dp)
+                            .clip(RoundedCornerShape(if (entry.isPlaylist) 6.dp else 4.dp)),
+                        model = entry.coverUri,
+                        contentScale = ContentScale.Crop,
+                        contentDescription = ""
+                    )
+                }
                 Column(modifier = Modifier.padding(start = 12.dp)) {
                     Text(text = entry.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(text = entry.subtitle, color = Color.Gray, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isLikedSongs) {
+                            Text(
+                                text = "📌 ",
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(end = 2.dp)
+                            )
+                        }
+                        Text(
+                            text = if (isLikedSongs) "Playlist • Atharva Jagtap" else entry.subtitle,
+                            color = Color.Gray,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -397,6 +462,49 @@ fun SumUpLibraryScreen(
                 }
             }
         }
+
+        // ── Quick action items (Screenshot 5: Add artists, Add podcasts, Add events, Import music) ──
+        val quickActions = listOf(
+            "Add artists" to { navController.navigate(Routes.Search.route) },
+            "Add podcasts" to { navController.navigate(Routes.Search.route) },
+            "Add events and venues" to { navController.navigate(Routes.Search.route) },
+            "Import your music" to { navController.navigate(Routes.LocalFiles.route) },
+        )
+        items(quickActions) { (label, action) ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp, 8.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = action
+                    )
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF2A2A2A))
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = label,
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Text(
+                    text = label,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 16.dp)
+                )
+            }
+        }
     }
 }
 
@@ -429,7 +537,7 @@ fun LibraryGridScreen(
         modifier = Modifier
             .fillMaxSize()
             .padding(padding)
-            .background(Color(0xFF0E0E13)),
+            .background(com.music.spotui.ui.theme.SpotifyBlack),
         contentPadding = PaddingValues(16.dp, 10.dp, 16.dp, 130.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -548,7 +656,7 @@ private fun LibrarySkeleton(padding: PaddingValues) {
         modifier = Modifier
             .fillMaxSize()
             .padding(padding)
-            .background(Color(0xFF0E0E13))
+            .background(com.music.spotui.ui.theme.SpotifyBlack)
     ) {
         Spacer(modifier = Modifier.height(10.dp))
         repeat(8) {

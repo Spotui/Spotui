@@ -17,6 +17,7 @@ import com.google.common.util.concurrent.SettableFuture
 import com.music.spotui.MainActivity
 import com.music.spotui.data.api.Api
 import com.music.spotui.data.api.Response
+import com.music.spotui.data.entity.RepeatMode
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.CurrentSongState
 import com.music.spotui.di.SongPlayer
@@ -207,7 +208,8 @@ class PlaybackService : MediaLibraryService() {
      * stop instead of wrapping around, which replayed the same song on a single.
      */
     private fun onTrackEnded() {
-        if (currentSongState.repeat.value) {
+        val repeatMode = currentSongState.repeatMode.value
+        if (repeatMode == RepeatMode.ONE) {
             SongPlayer.seekTo(0)
             SongPlayer.play()
             return
@@ -218,18 +220,33 @@ class PlaybackService : MediaLibraryService() {
             advance(forward = true)
             return
         }
-        serviceScope.launch {
-            val seeds = queue.takeLast(5).mapNotNull { it.spotifyTrackId.ifBlank { null } }.distinct()
-            val known = queue.mapTo(HashSet()) { it.id }
-            val fresh = withContext(Dispatchers.IO) {
-                runCatching { repository.provideRecommendations(seeds) }.getOrDefault(emptyList())
-            }.filter { it.id !in known }
-            if (fresh.isEmpty()) {
-                currentSongState.updatePlayingState(false)
-                return@launch
-            }
-            currentSongState.updateQueue(currentSongState.queue.value + fresh)
+        // At end of queue:
+        if (repeatMode == RepeatMode.ALL) {
             advance(forward = true)
+            return
+        }
+        if (currentSongState.autoplayEnabled.value) {
+            val nextAutoplay = currentSongState.consumeNextAutoplay()
+            if (nextAutoplay != null) {
+                currentSongState.updateQueue(queue + nextAutoplay)
+                advance(forward = true)
+                return
+            }
+            serviceScope.launch {
+                val seeds = queue.takeLast(5).mapNotNull { it.spotifyTrackId.ifBlank { null } }.distinct()
+                val known = queue.mapTo(HashSet()) { it.id }
+                val fresh = withContext(Dispatchers.IO) {
+                    runCatching { repository.provideRecommendations(seeds) }.getOrDefault(emptyList())
+                }.filter { it.id !in known }
+                if (fresh.isEmpty()) {
+                    currentSongState.updatePlayingState(false)
+                    return@launch
+                }
+                currentSongState.updateQueue(currentSongState.queue.value + fresh)
+                advance(forward = true)
+            }
+        } else {
+            currentSongState.updatePlayingState(false)
         }
     }
 

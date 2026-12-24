@@ -33,6 +33,7 @@ sealed class Routes(
     object MusicSource : Routes(0, "MusicSource", "musicsource")
     object YouTubeLogin : Routes(0, "YouTubeLogin", "youtubelogin")
     object LocalFiles : Routes(0, "LocalFiles", "localfiles")
+    object Scanner : Routes(0, "Scanner", "scanner")
 }
 
 /** Builds a Browse-category route carrying the search genre and a display title. */

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -246,8 +247,8 @@ fun LyricsScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(16.dp, 20.dp, 16.dp, 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         itemsIndexed(lyrics.lines) { index, line ->
                             LyricLineText(
@@ -566,12 +567,31 @@ private fun LyricLineText(
         Box(modifier = Modifier.size(1.dp))
         return
     }
-    val target = when {
+    val targetColor = when {
         !synced -> Color.White.copy(alpha = 0.9f)
         isActive -> Color.White
         else -> Color.White.copy(alpha = 0.45f)
     }
-    val color by animateColorAsState(targetValue = target, label = "lyricColor")
+    val color by animateColorAsState(targetValue = targetColor, label = "lyricColor")
+
+    val targetAlpha = when {
+        !synced -> 1.0f
+        isActive -> 1.0f
+        else -> 0.35f
+    }
+    val alphaAnim by animateFloatAsState(
+        targetValue = targetAlpha,
+        animationSpec = tween(durationMillis = 220, easing = SpotifyTranslationEasing),
+        label = "lyricAlpha"
+    )
+
+    val targetScale = if (isActive && synced) 1.10f else 1.0f
+    val scaleAnim by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = tween(durationMillis = 220, easing = SpotifyTranslationEasing),
+        label = "lyricScale"
+    )
+
     val translationColor = when {
         !synced -> Color.White.copy(alpha = 0.55f)
         isActive -> Color.White.copy(alpha = 0.7f)
@@ -586,18 +606,24 @@ private fun LyricLineText(
         label = "lyricSpacing",
     )
     Column(
-        modifier = if (onTap != null) Modifier.clickable(
+        modifier = (if (onTap != null) Modifier.clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null,
-        ) { onTap() } else Modifier,
+        ) { onTap() } else Modifier)
+            .graphicsLayer {
+                scaleX = scaleAnim
+                scaleY = scaleAnim
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                this.alpha = alphaAnim
+            },
     ) {
         if (text.isNotBlank()) {
             Text(
                 text = text,
                 color = color,
                 fontSize = fontSize,
-                letterSpacing = 0.1.sp,
-                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.2).sp,
+                fontWeight = if (isActive) FontWeight.Black else FontWeight.Bold,
             )
         }
         AnimatedVisibility(

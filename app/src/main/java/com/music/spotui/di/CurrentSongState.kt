@@ -3,7 +3,13 @@ package com.music.spotui.di
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
+import com.music.spotui.data.entity.RepeatMode
+import com.music.spotui.data.entity.ShuffleMode
 import com.music.spotui.data.entity.SongsModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -71,47 +77,176 @@ class CurrentSongState @Inject constructor() {
         com.music.spotui.data.api.LyricsApi.registerTracks(songs)
     }
 
+    val shuffleMode = mutableStateOf(ShuffleMode.OFF)
+    val repeatMode = mutableStateOf(RepeatMode.OFF)
+    // Legacy booleans kept in sync for existing callers
     val shuffle = mutableStateOf(false)
     val repeat = mutableStateOf(false)
     val likeState = mutableStateOf(false)
+
+    // Autoplay state and recommendations
+    val autoplayEnabled = mutableStateOf(true)
+    private val _autoplaySuggestions = mutableStateOf<List<SongsModel>>(emptyList())
+    val autoplaySuggestions: State<List<SongsModel>> get() = _autoplaySuggestions
 
     // Original queue order, kept while shuffle is on so turning it off restores
     // the list instead of leaving it permanently scrambled.
     private var unshuffledQueue: List<SongsModel>? = null
     private var lastYearPlayKey: String? = null
 
+    fun updateAutoplaySuggestions(suggestions: List<SongsModel>) {
+        val currentIds = _queue.value.mapTo(HashSet()) { it.id }
+        _autoplaySuggestions.value = suggestions.filter { it.id !in currentIds }
+    }
+
+    fun consumeNextAutoplay(): SongsModel? {
+        val list = _autoplaySuggestions.value
+        if (list.isEmpty()) return null
+        val next = list.first()
+        _autoplaySuggestions.value = list.drop(1)
+        return next
+    }
+
+    fun fetchAutoplaySuggestions(
+        repository: com.music.spotui.ui.repository.AppRepository,
+        scope: CoroutineScope,
+    ) {
+        val q = _queue.value
+        val seeds = q.takeLast(5).mapNotNull { it.spotifyTrackId.ifBlank { null } }.distinct()
+        if (seeds.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val known = q.mapTo(HashSet()) { it.id }
+            val recs = runCatching { repository.provideRecommendations(seeds) }.getOrDefault(emptyList())
+            val fresh = recs.filter { it.id !in known }
+            withContext(Dispatchers.Main) {
+                _autoplaySuggestions.value = fresh
+            }
+        }
+    }
+
+    fun cycleRepeatMode(): RepeatMode {
+        val next = when (repeatMode.value) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
+        }
+        setRepeatMode(next)
+        return next
+    }
+
+    fun setRepeatMode(mode: RepeatMode) {
+        repeatMode.value = mode
+        repeat.value = (mode != RepeatMode.OFF)
+    }
+
+    fun cycleShuffleMode(
+        repository: com.music.spotui.ui.repository.AppRepository? = null,
+        scope: CoroutineScope? = null,
+    ): ShuffleMode {
+        val next = when (shuffleMode.value) {
+            ShuffleMode.OFF -> ShuffleMode.SHUFFLE
+            ShuffleMode.SHUFFLE -> ShuffleMode.SMART
+            ShuffleMode.SMART -> ShuffleMode.OFF
+        }
+        setShuffleMode(next, repository, scope)
+        return next
+    }
+
+    fun setShuffleMode(
+        mode: ShuffleMode,
+        repository: com.music.spotui.ui.repository.AppRepository? = null,
+        scope: CoroutineScope? = null,
+    ) {
+        if (mode == shuffleMode.value) return
+        shuffleMode.value = mode
+        shuffle.value = (mode != ShuffleMode.OFF)
+
+        val q = _queue.value
+        when (mode) {
+            ShuffleMode.OFF -> {
+                val original = unshuffledQueue
+                unshuffledQueue = null
+                if (original != null && original.any { it.id == _songId.value }) {
+                    // Filter out any smart-injected recommendations and restore order
+                    val cleaned = q.filter { !it.isSmartRecommendation }
+                    val appended = cleaned.filter { s -> original.none { it.id == s.id } }
+                    val restored = original + appended
+                    _queue.value = restored
+                    val idx = restored.indexOfFirst { it.id == _songId.value }
+                    if (idx >= 0) _songIndex.value = idx
+                } else {
+                    _queue.value = q.filter { !it.isSmartRecommendation }
+                }
+            }
+            ShuffleMode.SHUFFLE -> {
+                // If transitioning from SMART, remove smart recommendations first
+                val baseQueue = q.filter { !it.isSmartRecommendation }
+                if (unshuffledQueue == null) {
+                    unshuffledQueue = baseQueue
+                }
+                val curIdx = baseQueue.indexOfFirst { it.id == _songId.value }
+                if (curIdx >= 0) {
+                    _queue.value = listOf(baseQueue[curIdx]) +
+                        baseQueue.filterIndexed { i, _ -> i != curIdx }.shuffled()
+                    _songIndex.value = 0
+                } else {
+                    _queue.value = baseQueue.shuffled()
+                }
+            }
+            ShuffleMode.SMART -> {
+                // Spotify Smart / Magic Shuffle: random shuffle + contextual recommendation injected every 3-4 songs
+                if (unshuffledQueue == null) {
+                    unshuffledQueue = q
+                }
+                val curIdx = q.indexOfFirst { it.id == _songId.value }
+                val currentSong = if (curIdx >= 0) q[curIdx] else q.firstOrNull()
+                val remaining = q.filter { it.id != _songId.value }.shuffled()
+                val shuffledQueue = if (currentSong != null) listOf(currentSong) + remaining else remaining
+                _queue.value = shuffledQueue
+                _songIndex.value = 0
+
+                // Asynchronously fetch contextual recommendations and interleave them
+                if (repository != null && scope != null) {
+                    val seeds = shuffledQueue.take(5).mapNotNull { it.spotifyTrackId.ifBlank { null } }.distinct()
+                    if (seeds.isNotEmpty()) {
+                        scope.launch(Dispatchers.IO) {
+                            val known = shuffledQueue.mapTo(HashSet()) { it.id }
+                            val recs = runCatching { repository.provideRecommendations(seeds) }
+                                .getOrDefault(emptyList())
+                                .filter { it.id !in known }
+                                .map { it.copy(isSmartRecommendation = true) }
+
+                            if (recs.isNotEmpty() && shuffleMode.value == ShuffleMode.SMART) {
+                                withContext(Dispatchers.Main) {
+                                    val currentQ = _queue.value.toMutableList()
+                                    var recIdx = 0
+                                    val merged = mutableListOf<SongsModel>()
+                                    for (i in currentQ.indices) {
+                                        merged.add(currentQ[i])
+                                        // Insert 1 recommended track every 3 songs
+                                        if ((i + 1) % 3 == 0 && recIdx < recs.size) {
+                                            merged.add(recs[recIdx++])
+                                        }
+                                    }
+                                    _queue.value = merged
+                                    updateQueue(merged)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /**
-     * Toggling shuffle reorders the queue ONCE: the current track stays where it
-     * is and the rest follow in random order. (Skipping used to re-shuffle the
-     * whole list on every tap, which could repeat or skip songs.)
+     * Backward-compatible toggle for simple boolean shuffle calls.
      */
     fun updateShuffleState(newShuffleState: Boolean) {
-        if (newShuffleState == shuffle.value) return
-        shuffle.value = newShuffleState
-        val q = _queue.value
         if (newShuffleState) {
-            unshuffledQueue = q
-            val curIdx = q.indexOfFirst { it.id == _songId.value }
-            if (curIdx >= 0) {
-                _queue.value = listOf(q[curIdx]) +
-                    q.filterIndexed { i, _ -> i != curIdx }.shuffled()
-                _songIndex.value = 0
-            } else {
-                _queue.value = q.shuffled()
-            }
+            setShuffleMode(ShuffleMode.SHUFFLE)
         } else {
-            val original = unshuffledQueue
-            unshuffledQueue = null
-            // Restore only if we're still inside that queue (it may have been
-            // replaced by another list while shuffled). Keep tracks appended in
-            // the meantime (queue edits, autoplay radio).
-            if (original != null && original.any { it.id == _songId.value }) {
-                val appended = q.filter { s -> original.none { it.id == s.id } }
-                val restored = original + appended
-                _queue.value = restored
-                val idx = restored.indexOfFirst { it.id == _songId.value }
-                if (idx >= 0) _songIndex.value = idx
-            }
+            setShuffleMode(ShuffleMode.OFF)
         }
     }
 
@@ -122,13 +257,15 @@ class CurrentSongState @Inject constructor() {
      */
     fun startShuffled(songs: List<SongsModel>): SongsModel? {
         if (songs.isEmpty()) return null
-        updateQueue(songs.shuffled())
         unshuffledQueue = songs
-        shuffle.value = true
+        val shuffled = songs.shuffled()
+        updateQueue(shuffled)
+        setShuffleMode(ShuffleMode.SHUFFLE)
         return _queue.value.firstOrNull()
     }
+
     fun updateRepeatState(newRepeatState : Boolean){
-        repeat.value = newRepeatState
+        setRepeatMode(if (newRepeatState) RepeatMode.ALL else RepeatMode.OFF)
     }
 
     /** Sync the play/pause state without touching the rest of the now-playing

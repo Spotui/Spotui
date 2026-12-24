@@ -154,6 +154,29 @@ object SongPlayer {
     // Request and position of the last re-resolve after a mid-play error.
     @Volatile private var retriedRequest: String? = null
     @Volatile private var retriedAtMs: Long = 0L
+    @Volatile private var retryCount: Int = 0
+
+    init {
+        scope.launch {
+            com.music.spotui.network.NetworkMonitor.events.collect { event ->
+                when (event) {
+                    is com.music.spotui.network.NetworkMonitor.NetworkEvent.TransportChanged -> {
+                        Log.d(TAG, "Network transport changed — invalidating IP-bound stream caches")
+                        streamCache.clear()
+                        sourceCache.clear()
+                        qualityCache.clear()
+                    }
+                    is com.music.spotui.network.NetworkMonitor.NetworkEvent.NetworkLost -> {
+                        Log.d(TAG, "Network lost — clearing stream caches")
+                        streamCache.clear()
+                    }
+                    is com.music.spotui.network.NetworkMonitor.NetworkEvent.NetworkRestored -> {
+                        Log.d(TAG, "Network restored")
+                    }
+                }
+            }
+        }
+    }
 
     // Latest track metadata (title / artist / cover URL) so the MediaItem we build
     // carries it into the system media notification. Set via [setNowPlayingMeta]
@@ -276,7 +299,7 @@ object SongPlayer {
                     quickStartThenUpgrade(song, appContext)
                     return@launch
                 }
-                val streamUrl = resolveStreamUrl(song, appContext, forPlayback = true) ?: run {
+                val streamUrl = resolveStreamUrlWithRetry(song, appContext, forPlayback = true) ?: run {
                     // Tell the user instead of silently leaving the request on.
                     if (currentRequest == song) withContext(Dispatchers.Main) {
                         android.widget.Toast.makeText(
@@ -489,11 +512,12 @@ object SongPlayer {
         song: String, url: String, mime: String?, primary: ExoPlayer, ctx: Context,
     ): Boolean {
         val leadMs = 4_000L
-        val (sp, sf) = withContext(Dispatchers.Main) { createPlayerWithFilter(ctx, handleAudioFocus = false) }
+        val (sp, sf, sn) = withContext(Dispatchers.Main) { createPlayerWithFilter(ctx, handleAudioFocus = false) }
         val startAt = withContext(Dispatchers.Main) { primary.currentPosition + leadMs }
         isCrossfading = true // user actions now cancel this via cancelCrossfade()
         secondaryPlayer = sp
         secondaryPlayerFilter = sf
+        secondaryPlayerNormalizer = sn
         pendingNextSong = null // same song: no queue/UI change when it completes
         fun stillOn() = currentRequest == song && secondaryPlayer === sp && player === primary
         withContext(Dispatchers.Main) {
@@ -669,7 +693,7 @@ object SongPlayer {
     // of audio) of upcoming tracks into a media cache the player reads through, so a tap on a
     // preloaded track starts almost instantly. Skipped for local files (already instant) and
     // when the user turns preloading off in Settings.
-    private const val PRELOAD_BYTES = 1L * 1024 * 1024
+    private const val PRELOAD_BYTES = 2L * 1024 * 1024
 
     @Volatile private var mediaCache: androidx.media3.datasource.cache.SimpleCache? = null
 
@@ -720,6 +744,25 @@ object SongPlayer {
                 .build()
             androidx.media3.datasource.cache.CacheWriter(ds, spec, null, null).cache()
         }.onFailure { Log.d(TAG, "intro preload skipped: ${it.message}") }
+    }
+
+    private suspend fun resolveStreamUrlWithRetry(
+        song: String,
+        appContext: Context,
+        forPlayback: Boolean = false,
+        maxRetries: Int = 3,
+    ): String? {
+        var lastResult: String? = null
+        for (attempt in 1..maxRetries) {
+            if (currentRequest != song && forPlayback) return null
+            lastResult = resolveStreamUrl(song, appContext, forPlayback)
+            if (lastResult != null) return lastResult
+            if (attempt < maxRetries) {
+                Log.w(TAG, "resolveStreamUrl attempt $attempt returned null for: $song — waiting for network interface to settle (attempt ${attempt + 1}/$maxRetries)")
+                delay(attempt * 800L)
+            }
+        }
+        return lastResult
     }
 
     // forPlayback=true only for the track actually being played — so background
@@ -1164,9 +1207,11 @@ object SongPlayer {
             return found
         }
 
+        val cleanSearch = cleanSpotifySearchTitle(searchText)
         val searchQueries = buildList {
             if (wantExplicit == true && !exactMeta?.isrc.isNullOrBlank()) add(exactMeta!!.isrc)
             add(searchText)
+            if (cleanSearch.isNotBlank() && cleanSearch != searchText) add(cleanSearch)
             if (wantExplicit == true) add("$searchText explicit")
         }.distinct()
         val hits = searchQueries.flatMap { searchSongs(it) }.distinctBy { it.id }
@@ -1425,12 +1470,22 @@ object SongPlayer {
      * @param handleAudioFocus true for the active/session player, false for the transient
      *   secondary (incoming) player so it doesn't fight the primary for focus mid-fade.
      */
+    data class PlayerBundle(
+        val player: ExoPlayer,
+        val filter: com.music.spotui.audio.CrossfadeFilterAudioProcessor,
+        val normalizer: com.music.spotui.audio.LoudnessNormalizerAudioProcessor,
+    )
+
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun createPlayerWithFilter(
         context: Context,
         handleAudioFocus: Boolean,
-    ): Pair<ExoPlayer, com.music.spotui.audio.CrossfadeFilterAudioProcessor> {
+    ): PlayerBundle {
         val filter = com.music.spotui.audio.CrossfadeFilterAudioProcessor()
+        val normalizer = com.music.spotui.audio.LoudnessNormalizerAudioProcessor().apply {
+            enabled = volumeNormalizationEnabled
+            targetLufs = targetLufsLevel
+        }
         val renderers = object : androidx.media3.exoplayer.DefaultRenderersFactory(context) {
             override fun buildAudioSink(
                 context: Context,
@@ -1443,6 +1498,7 @@ object SongPlayer {
                     .setAudioProcessorChain(
                         androidx.media3.exoplayer.audio.DefaultAudioSink.DefaultAudioProcessorChain(
                             filter,
+                            normalizer,
                         ),
                     ).build()
         }
@@ -1458,17 +1514,25 @@ object SongPlayer {
             .setAudioAttributes(buildAudioAttributes(), handleAudioFocus)
             .setHandleAudioBecomingNoisy(handleAudioFocus)
             .build()
-        return p to filter
+        return PlayerBundle(p, filter, normalizer)
     }
 
     private fun ensurePlayer(context: Context) {
         appCtx = context.applicationContext
         if (player == null) {
-            val (p, filter) = createPlayerWithFilter(context, handleAudioFocus = true)
-            player = p
-            currentPlayerFilter = filter
-            p.addListener(midPlayErrorListener)
-            onPlayerCreated?.invoke(p)
+            // Seed normalization preferences
+            volumeNormalizationEnabled = com.music.spotui.data.preferences.isNormalizeVolumeEnabled(context)
+            targetLufsLevel = when (com.music.spotui.data.preferences.getLoudnessLevel(context)) {
+                "QUIET" -> com.music.spotui.audio.LoudnessNormalizerAudioProcessor.TARGET_QUIET
+                "LOUD" -> com.music.spotui.audio.LoudnessNormalizerAudioProcessor.TARGET_LOUD
+                else -> com.music.spotui.audio.LoudnessNormalizerAudioProcessor.TARGET_NORMAL
+            }
+            val bundle = createPlayerWithFilter(context, handleAudioFocus = true)
+            player = bundle.player
+            currentPlayerFilter = bundle.filter
+            currentPlayerNormalizer = bundle.normalizer
+            bundle.player.addListener(midPlayErrorListener)
+            onPlayerCreated?.invoke(bundle.player)
         }
     }
 
@@ -1529,17 +1593,24 @@ object SongPlayer {
             // can 403 a stream after ~1 min (#76, #48), and each fresh URL plays on. A URL
             // that fails at the same spot again is dead, so skip instead of looping.
             val pos = player?.currentPosition ?: 0L
-            val madeProgress = retriedRequest != song || pos > retriedAtMs + 10_000L
-            val isIoError = error.errorCode in 2000..2999 && madeProgress
-            retriedRequest = song
+            if (retriedRequest != song) {
+                retriedRequest = song
+                retryCount = 0
+            }
+            retryCount++
+            val isNetworkError = error.errorCode in 2000..2999 ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+            val canRetry = isNetworkError && (retryCount <= 3 || pos > retriedAtMs + 10_000L)
             retriedAtMs = pos
             scope.launch {
-                if (isIoError) {
-                    // Brief wait so a transient network blip has time to recover.
-                    delay(3_000L)
+                if (canRetry) {
+                    // Backoff delay so transient network handoffs (WiFi <-> Cellular, 5G <-> 4G) settle
+                    delay(1_200L * retryCount.coerceAtMost(3))
                     // User may have manually skipped while we were waiting — bail if so.
                     if (currentRequest != song) return@launch
-                    val fresh = resolveStreamUrl(song, ctx, forPlayback = true)
+                    val fresh = resolveStreamUrlWithRetry(song, ctx, forPlayback = true)
                     if (fresh != null && currentRequest == song) {
                         val savedPos = withContext(Dispatchers.Main) { player?.currentPosition ?: 0L }
                         withContext(Dispatchers.Main) {
@@ -1675,6 +1746,23 @@ object SongPlayer {
     @Volatile private var currentPlayerFilter: com.music.spotui.audio.CrossfadeFilterAudioProcessor? = null
     @Volatile private var secondaryPlayer: ExoPlayer? = null
     @Volatile private var secondaryPlayerFilter: com.music.spotui.audio.CrossfadeFilterAudioProcessor? = null
+    @Volatile private var currentPlayerNormalizer: com.music.spotui.audio.LoudnessNormalizerAudioProcessor? = null
+    @Volatile private var secondaryPlayerNormalizer: com.music.spotui.audio.LoudnessNormalizerAudioProcessor? = null
+
+    @Volatile var volumeNormalizationEnabled: Boolean = true
+        set(value) {
+            field = value
+            currentPlayerNormalizer?.enabled = value
+            secondaryPlayerNormalizer?.enabled = value
+        }
+
+    @Volatile var targetLufsLevel: Float = com.music.spotui.audio.LoudnessNormalizerAudioProcessor.TARGET_NORMAL
+        set(value) {
+            field = value
+            currentPlayerNormalizer?.targetLufs = value
+            secondaryPlayerNormalizer?.targetLufs = value
+        }
+
     @Volatile private var isCrossfading = false
     @Volatile private var crossfadeJob: kotlinx.coroutines.Job? = null
     @Volatile private var positionWatchJob: kotlinx.coroutines.Job? = null
@@ -1820,9 +1908,10 @@ object SongPlayer {
                 // Deezer is resolved and decrypted only now (never prefetched), so fading
                 // in straight after prepare() faded the old track out over silence.
                 val sp = withContext(Dispatchers.Main) {
-                    val (sp, sf) = createPlayerWithFilter(ctx, handleAudioFocus = false)
+                    val (sp, sf, sn) = createPlayerWithFilter(ctx, handleAudioFocus = false)
                     secondaryPlayer = sp
                     secondaryPlayerFilter = sf
+                    secondaryPlayerNormalizer = sn
                     sp.setMediaItem(buildMediaItem(
                         nextUrl, streamMimeType(nextUrl, sourceCache[nextSong.url].orEmpty()),
                         nextSong.url, nextSong.title, nextSong.singer, nextSong.coverUri,
@@ -1929,8 +2018,10 @@ object SongPlayer {
             secondaryPlayerFilter?.enabled = false
             player = incoming
             currentPlayerFilter = secondaryPlayerFilter
+            currentPlayerNormalizer = secondaryPlayerNormalizer
             secondaryPlayer = null
             secondaryPlayerFilter = null
+            secondaryPlayerNormalizer = null
             incoming.volume = 1f
             // The promoted player now owns audio focus / becoming-noisy handling.
             incoming.setAudioAttributes(buildAudioAttributes(), /* handleAudioFocus = */ true)

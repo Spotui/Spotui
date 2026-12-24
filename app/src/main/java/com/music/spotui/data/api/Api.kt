@@ -42,6 +42,8 @@ class Api @Inject constructor(
      * in the background so the list stays fresh without blocking the UI.
      */
     companion object HomeCache {
+        var account: com.music.spotui.data.entity.AccountModel? = null
+
         fun stableId(key: String): Int = key.hashCode() and 0x7fffffff
 
         /** A Spotify track as a Spotui song (Wrapped plays songs with it too). */
@@ -89,6 +91,49 @@ class Api @Inject constructor(
         fun clear() {
             albums = null; artists = null; home = null; library = null
         }
+    }
+
+    private fun SpotifyTrack.toSongModel(isLocalTrack: Boolean = false): SongsModel {
+        val singer = artists.joinToString(", ") { it.name }
+        var cover = album?.images?.firstOrNull()?.url ?: ""
+        var albumName = album?.name ?: ""
+        val isLocalFile = isLocalTrack || id.isBlank() || uri?.startsWith("spotify:local:") == true
+
+        // Rebuild local files if present on device storage
+        val localDetail = if (isLocalFile) {
+            com.music.spotui.data.local.LocalMediaStoreScanner.findLocalMatchDetail(
+                context, name, singer, durationMs.toLong()
+            )
+        } else null
+
+        val playUrl = if (localDetail != null) {
+            if (cover.isBlank() && localDetail.coverUri.isNotBlank()) {
+                cover = localDetail.coverUri
+            }
+            if (albumName.isBlank() && localDetail.album.isNotBlank()) {
+                albumName = localDetail.album
+            }
+            localDetail.uri.toString()
+        } else {
+            com.music.spotui.di.SongPlayer.buildSpotifyPlayQuery(id, name, singer)
+        }
+
+        return SongsModel(
+            // Local files in a playlist have no track id; keyed by name they would all
+            // share one id, which crashed lists keyed by id (#88, #91).
+            id = stableId(if (id.isNotBlank()) "track:$id" else "local:$name|$singer"),
+            title = name.take(128),
+            album = albumName,
+            singer = singer,
+            coverUri = cover,
+            // Playback resolves the search text in this key against YouTube, but
+            // keeps the Spotify id in the cache key so same-named tracks do not
+            // reuse each other's stream.
+            url = playUrl,
+            spotifyTrackId = id,
+            explicit = explicit,
+            durationMs = durationMs,
+        )
     }
 
     private fun SpotifyAlbum.toAlbumModel(): AlbumsModel = AlbumsModel(
@@ -249,7 +294,7 @@ class Api @Inject constructor(
         if (!SpotifyTokenProvider.ensureToken(context)) {
             emit(Response.Error("Spotify not authenticated — set sp_dc cookie")); return@flow
         }
-        Spotify.search(query, types = listOf("track", "album", "artist"), limit = 20).fold(
+        Spotify.search(query, types = listOf("track", "album", "artist", "playlist"), limit = 20).fold(
             onSuccess = { res ->
                 // Podcasts come from the REST catalog search (best-effort — a failure
                 // there must not blank out the music results).
@@ -261,6 +306,15 @@ class Api @Inject constructor(
                     songs = res.tracks?.items.orEmpty().map { it.toSongModel() },
                     albums = res.albums?.items.orEmpty().map { it.toAlbumModel() },
                     artists = res.artists?.items.orEmpty().map { it.toArtistModel() },
+                    playlists = res.playlists?.items.orEmpty().map { p ->
+                        com.music.spotui.data.entity.LibraryEntry(
+                            spotifyId = p.id,
+                            name = p.name,
+                            subtitle = "Playlist" + (p.owner?.displayName?.let { " • $it" } ?: ""),
+                            coverUri = p.images.firstOrNull()?.url ?: "",
+                            isPlaylist = true,
+                        )
+                    },
                     shows = podcasts?.shows?.items.orEmpty().map { it.toPodcastModel() },
                     episodes = podcasts?.episodes?.items.orEmpty().map { it.toEpisodeSongModel(null) },
                 )))
@@ -546,7 +600,7 @@ class Api @Inject constructor(
         var loaded = false
         fetchAllPages(onPage = { items, _ ->
             loaded = true
-            emit(Response.Success(items.mapNotNull { it.track?.toSongModel() }))
+            emit(Response.Success(items.mapNotNull { it.track?.toSongModel(it.isLocal) }))
         }) { offset -> Spotify.playlistTracks(playlistId, limit = 100, offset = offset) }
         if (!loaded) emit(Response.Error("Couldn't load this playlist"))
     }
@@ -589,7 +643,7 @@ class Api @Inject constructor(
             coverUri = "https://misc.scdn.co/liked-songs/liked-songs-640.png",
             isPlaylist = true,
         )
-        val merged = listOf(liked, DOWNLOADED_ENTRY) + playlists + albums
+        val merged = listOf(liked) + playlists + albums
         HomeCache.library = merged
         emit(Response.Success(merged))
     }
@@ -640,12 +694,14 @@ class Api @Inject constructor(
         }
         Spotify.me().fold(
             onSuccess = { u ->
-                emit(Response.Success(com.music.spotui.data.entity.AccountModel(
+                val acc = com.music.spotui.data.entity.AccountModel(
                     name = u.displayName ?: u.id,
                     email = u.email ?: "",
                     imageUrl = u.images.firstOrNull()?.url ?: "",
                     plan = u.product?.replaceFirstChar { it.uppercase() } ?: "",
-                )))
+                )
+                HomeCache.account = acc
+                emit(Response.Success(acc))
             },
             onFailure = { Log.e("Api", "getAccount failed", it); emit(Response.Error(it.message ?: "error")) },
         )

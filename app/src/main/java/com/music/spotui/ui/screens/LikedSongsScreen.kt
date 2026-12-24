@@ -25,7 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -107,36 +107,14 @@ fun LikedSongsScreen(navController: NavController) {
             return@Surface
         }
 
-        Scaffold(
-            containerColor = Color.Transparent,
-            topBar = {
-                CenterAlignedTopAppBar(
-                    modifier = Modifier.padding(16.dp, 0.dp),
-                    navigationIcon = {
-                        Icon(
-                            modifier = Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { navController.navigateUp() },
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "",
-                            tint = Color.White
-                        )
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                        titleContentColor = Color.White,
-                    ),
-                    title = { Text(text = "") }
-                )
-            }
-        ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(AppBackground.toArgb()))
+        ) {
             LazyColumn(
-                contentPadding = innerPadding,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(AppBackground.toArgb()))
-                    .consumeWindowInsets(innerPadding)
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 120.dp),
+                modifier = Modifier.fillMaxSize()
             ) {
                 item {
                     Column(
@@ -146,12 +124,12 @@ fun LikedSongsScreen(navController: NavController) {
                             .background(
                                 brush = Brush.verticalGradient(
                                     colors = listOf(likedColor, Color(AppBackground.toArgb())),
-                                    startY = -100f,
+                                    startY = 0f,
                                 ),
                             ),
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Spacer(modifier = Modifier.padding(25.dp))
+                        Spacer(modifier = Modifier.statusBarsPadding().padding(top = 44.dp))
 
                         Box(
                             modifier = Modifier
@@ -366,6 +344,29 @@ fun LikedSongsScreen(navController: NavController) {
                 }
 
                 item { Spacer(modifier = Modifier.padding(80.dp)) }
+            }
+
+            // Floating back button overlay on top of the gradient
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Icon(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(Color.Black.copy(alpha = 0.35f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { navController.navigateUp() }
+                        .padding(6.dp),
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = Color.White
+                )
             }
         }
     }

@@ -63,8 +63,13 @@ import com.music.spotui.data.preferences.setVideoFallbackEnabled
 import com.music.spotui.data.preferences.setWifiQuality
 import com.music.spotui.data.preferences.MusicSource
 import com.music.spotui.data.preferences.getPrimaryMusicSource
+import com.music.spotui.data.preferences.isNormalizeVolumeEnabled
 import com.music.spotui.data.preferences.isYoutubeLoggedIn
+import com.music.spotui.data.preferences.setNormalizeVolumeEnabled
+import com.music.spotui.data.preferences.getLoudnessLevel
+import com.music.spotui.data.preferences.setLoudnessLevel
 import com.music.spotui.data.preferences.setPrimaryMusicSource
+import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.AppPalette
 import java.util.Locale
@@ -85,6 +90,8 @@ fun SettingsScreen(navController: NavController) {
     var cellQ by remember { mutableStateOf(getCellularQuality(context)) }
     var dlQ by remember { mutableStateOf(getDownloadQuality(context)) }
     var crossfadeMs by remember { mutableStateOf(getCrossfadeMs(context).toFloat()) }
+    var normalizeVolume by remember { mutableStateOf(isNormalizeVolumeEnabled(context)) }
+    var loudnessLevel by remember { mutableStateOf(getLoudnessLevel(context)) }
     var videoFallback by remember { mutableStateOf(isVideoFallbackEnabled(context)) }
     var selectedLanguage by remember { mutableStateOf(getLyricTranslateLang(context)) }
     var languageQuery by remember { mutableStateOf("") }
@@ -266,6 +273,65 @@ fun SettingsScreen(navController: NavController) {
                     inactiveTrackColor = Color(0xFF333333),
                 ),
             )
+            Spacer(Modifier.height(12.dp))
+            SectionTitle("Volume Normalization")
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Normalize volume", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Set the same volume level for all songs (-14 LUFS standard)", color = Color(0xFFB3B3B3), fontSize = 13.sp)
+                }
+                Switch(
+                    checked = normalizeVolume,
+                    onCheckedChange = {
+                        normalizeVolume = it
+                        setNormalizeVolumeEnabled(context, it)
+                        SongPlayer.volumeNormalizationEnabled = it
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = AppPalette,
+                        uncheckedThumbColor = Color.White,
+                        uncheckedTrackColor = Color(0xFF333333),
+                    )
+                )
+            }
+            if (normalizeVolume) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("QUIET" to "Quiet", "NORMAL" to "Normal", "LOUD" to "Loud").forEach { (levelKey, label) ->
+                        val isSelected = loudnessLevel == levelKey
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isSelected) AppPalette else Color(0xFF282828))
+                                .clickable {
+                                    loudnessLevel = levelKey
+                                    setLoudnessLevel(context, levelKey)
+                                    SongPlayer.targetLufsLevel = when (levelKey) {
+                                        "QUIET" -> com.music.spotui.audio.LoudnessNormalizerAudioProcessor.TARGET_QUIET
+                                        "LOUD" -> com.music.spotui.audio.LoudnessNormalizerAudioProcessor.TARGET_LOUD
+                                        else -> com.music.spotui.audio.LoudnessNormalizerAudioProcessor.TARGET_NORMAL
+                                    }
+                                }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (isSelected) Color.Black else Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(12.dp))
             SectionTitle("Music source")
             SourceSettingRow(

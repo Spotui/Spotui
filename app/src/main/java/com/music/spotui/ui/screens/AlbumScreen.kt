@@ -1,4 +1,19 @@
 package com.music.spotui.ui.screens
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.draw.scale
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import com.music.spotui.ui.theme.SpotifyGreen
+import com.music.spotui.ui.components.ExplicitBadge
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -186,43 +201,27 @@ fun SumUpAlbumScreen(
 
 
     Log.d("color", dominentColor.toString())
-    Scaffold(
-        containerColor = Color.Transparent,
-        topBar = {
-            CenterAlignedTopAppBar(
-                modifier = Modifier.padding(16.dp, 0.dp),
-                navigationIcon = {
-                    Icon(
-                        modifier = Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {
-                            navController.navigateUp()
-                        },
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "",
-                        tint = Color.White)
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    titleContentColor = Color.White,
-                ),
-                title = {
-                    Text(text = "")
-                }
-            )
-        }
-    ) { innerPadding ->
+    val scrollState = rememberScrollState()
+    val showTopBarTitle by remember {
+        derivedStateOf { scrollState.value > 250 }
+    }
+    val topBarBgAlpha by animateFloatAsState(
+        targetValue = if (showTopBarTitle) 1f else 0f,
+        animationSpec = tween(250),
+        label = "albumTopBarAlpha"
+    )
 
-
-        Column(modifier = Modifier
+    Box(
+        modifier = Modifier
             .fillMaxSize()
             .background(Color(AppBackground.toArgb()))
-            .consumeWindowInsets(innerPadding)
-            .padding(bottom = innerPadding.calculateBottomPadding())
-            .verticalScroll(rememberScrollState())
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(bottom = 120.dp)
         ) {
-
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -230,16 +229,12 @@ fun SumUpAlbumScreen(
                     .background(
                         brush = Brush.verticalGradient(
                             colors = listOf(dominentColor, Color(AppBackground.toArgb())),
-                            startY = -100f,
-
-                            ),
-
-                        )
-                ,
+                            startY = 0f,
+                        ),
+                    ),
                 verticalArrangement = Arrangement.Center,
-               // horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(modifier = Modifier.padding(25.dp))
+                Spacer(modifier = Modifier.statusBarsPadding().padding(top = 44.dp))
 
                 Box(
                     modifier = Modifier.fillMaxWidth(),
@@ -275,141 +270,196 @@ fun SumUpAlbumScreen(
                     fontWeight = FontWeight.Medium
                 )
 
-                Row(horizontalArrangement = Arrangement.SpaceBetween,
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
-                        .padding(20.dp, 0.dp)
-                ){
+                        .padding(20.dp, 8.dp)
+                ) {
+                    var askDownloadAll by remember { mutableStateOf(false) }
+                    var downloadTrigger by remember { mutableStateOf(0) }
+                    var isShuffled by remember { mutableStateOf(false) }
 
-                    if (snackbarVisible){
-                            Snackbar(showMessage = snackbarMessage)
-                        }
-                    else{
-                        // Let the action icons take their natural width — a fixed
-                        // 75dp squeezed the add + download buttons together.
-                        Row(horizontalArrangement = Arrangement.spacedBy(18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-
-                            GlideImage(
-                                modifier = Modifier
-                                    .height(60.dp)
-                                    .width(32.dp)
-                                    .padding(0.dp, 5.dp)
-                                    .clip(RoundedCornerShape(5.dp))
-                                ,
-                                model = album[0].coverUri,
-                                failure = placeholder(R.drawable.placeholder),
-                                //loading = placeholder(R.drawable.album),
-                                contentScale = ContentScale.Crop,
-                                contentDescription = "",
+                    val isDownloading = remember(downloadTrigger, albumSongs) {
+                        albumSongs.any {
+                            com.music.spotui.di.Downloads.isDownloading(
+                                com.music.spotui.di.SongPlayer.buildSpotifyPlayQuery(it.spotifyTrackId, it.title, it.singer)
                             )
-                            Icon(
+                        }
+                    }
+                    val albumDownloaded = remember(downloadTrigger, albumSongs) {
+                        albumSongs.isNotEmpty() && com.music.spotui.di.Downloads.allDownloaded(albumSongs, context)
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // Mini Cover
+                        GlideImage(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            model = album[0].coverUri,
+                            contentScale = ContentScale.Crop,
+                            contentDescription = "",
+                        )
+
+                        // Add / Saved
+                        Icon(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    if (isAlbumLiked) {
+                                        removeLikedAlbumId(context, album[0].id.toString())
+                                        snackbarMessage = "Removed from Library"
+                                    } else {
+                                        addLikedAlbumId(context, album[0].id.toString())
+                                        snackbarMessage = "Added to Library"
+                                    }
+                                    isAlbumLiked = isAlbumLiked(context, album[0].id.toString())
+                                    snackbarVisible = true
+                                },
+                            painter = if (isAlbumLiked) painterResource(id = R.drawable.added) else painterResource(id = R.drawable.ic_add),
+                            tint = if (isAlbumLiked) SpotifyGreen else Color(0xFFB3B3B3),
+                            contentDescription = if (isAlbumLiked) "Saved" else "Save"
+                        )
+
+                        // Download Wheel / Circle
+                        if (isDownloading) {
+                            Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    color = SpotifyGreen,
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.5.dp
+                                )
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_download),
+                                    tint = SpotifyGreen,
+                                    modifier = Modifier.size(12.dp),
+                                    contentDescription = "Downloading album"
+                                )
+                            }
+                        } else if (albumDownloaded) {
+                            Box(
                                 modifier = Modifier
-                                    .size(23.dp)
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(SpotifyGreen),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_download),
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(14.dp),
+                                    contentDescription = "Downloaded"
+                                )
+                            }
+                        } else {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_download),
+                                tint = Color(0xFFB3B3B3),
+                                modifier = Modifier
+                                    .size(22.dp)
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null
                                     ) {
-                                        if (isAlbumLiked) {
-                                            removeLikedAlbumId(context, album[0].id.toString())
-                                            snackbarMessage = "Removed from Library"
-                                        } else {
-                                            addLikedAlbumId(context, album[0].id.toString())
-                                            snackbarMessage = "Added to Library"
-                                        }
-                                        isAlbumLiked = isAlbumLiked(context, album[0].id.toString())
-                                        snackbarVisible = true
+                                        if (albumSongs.isNotEmpty()) askDownloadAll = true
+                                    },
+                                contentDescription = "Download album"
+                            )
+                        }
 
-                                    },
-                                painter = if (isAlbumLiked){
-                                    painterResource(id = R.drawable.added)
-                                }
-                                else{
-                                    painterResource(id = R.drawable.ic_add)
-                                }
-                                ,
-                                tint = if (isAlbumLiked){
-                                    Color(AppPalette.toArgb())
-                                }
-                                else{
-                                    Color.White
-                                },
-                                contentDescription = ""
-                            )
-                            // Download the whole album (all tracks) for offline playback.
-                            var askDownloadAll by remember { mutableStateOf(false) }
-                            var albumDownloaded by remember(albumSongs) {
-                                mutableStateOf(com.music.spotui.di.Downloads.allDownloaded(albumSongs, context))
-                            }
-                            Icon(
-                                imageVector = if (albumDownloaded)
-                                    Icons.Default.CheckCircle else ImageVector.vectorResource(R.drawable.ic_download),
-                                tint = if (albumDownloaded) Color(AppPalette.toArgb()) else Color.White,
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                    ) {
-                                        if (!albumDownloaded && albumSongs.isNotEmpty()) askDownloadAll = true
-                                    },
-                                contentDescription = "Download album",
-                            )
-                            if (askDownloadAll) {
-                                com.music.spotui.ui.components.ConfirmDownloadAllDialog(
-                                    albumSongs.size, onDismiss = { askDownloadAll = false },
+                        // 3-dots overflow
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_dots),
+                            tint = Color(0xFF8E8E8E),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
                                 ) {
-                                    com.music.spotui.di.Downloads.downloadAll(albumSongs, context)
-                                    snackbarMessage = "Downloading ${albumSongs.size} tracks…"
-                                    snackbarVisible = true
+                                    if (albumSongs.isNotEmpty()) menuSong = albumSongs.first()
+                                },
+                            contentDescription = "Options"
+                        )
+
+                        if (askDownloadAll) {
+                            com.music.spotui.ui.components.ConfirmDownloadAllDialog(
+                                albumSongs.size, onDismiss = { askDownloadAll = false },
+                            ) {
+                                com.music.spotui.di.Downloads.downloadAll(albumSongs, context)
+                                snackbarMessage = "Downloading ${albumSongs.size} tracks…"
+                                snackbarVisible = true
+                            }
+                        }
+                    }
+
+                    // Right side: Shuffle + 56dp SpotifyGreen Play Button
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                isShuffled = !isShuffled
+                                albumViewModel.startShuffled(albumSongs)?.let { first ->
+                                    SongPlayer.playSong(first.url, context)
+                                    albumViewModel.updateSongState(
+                                        first.coverUri, first.title, first.singer, true, first.id, 0, albumName
+                                    )
                                 }
                             }
-                            Spacer(modifier = Modifier.width(16.dp))
-                            // Shuffle-play: start the album in random order.
+                        ) {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_player_shuffle),
-                                tint = Color.White,
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                    ) {
-                                        albumViewModel.startShuffled(albumSongs)?.let { first ->
-                                            SongPlayer.playSong(first.url, context)
-                                            albumViewModel.updateSongState(
-                                                first.coverUri,
-                                                first.title,
-                                                first.singer,
-                                                true,
-                                                first.id,
-                                                0,
-                                                albumName,
-                                            )
-                                        }
-                                    },
+                                tint = if (isShuffled) SpotifyGreen else Color(0xFFB3B3B3),
+                                modifier = Modifier.size(24.dp),
                                 contentDescription = "Shuffle play",
                             )
+                            if (isShuffled) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .size(3.5.dp)
+                                        .clip(CircleShape)
+                                        .background(SpotifyGreen)
+                                )
+                            }
                         }
 
-
-                        // Always visible: pause when playing, resume when this
-                        // album's track is paused, otherwise start from the top.
                         if (albumSongs.isNotEmpty()) {
                             val playing = albumViewModel.currentSongPlayingState.value
-                            androidx.compose.foundation.layout.Box(
+                            var playPressed by remember { mutableStateOf(false) }
+                            val playScale by animateFloatAsState(
+                                targetValue = if (playPressed) 0.90f else 1f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                label = "albumPlayScale"
+                            )
+
+                            Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(RoundedCornerShape(100.dp))
-                                    .background(Color.White)
+                                    .size(56.dp)
+                                    .scale(playScale)
+                                    .clip(CircleShape)
+                                    .background(SpotifyGreen)
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null
                                     ) {
+                                        playPressed = true
                                         when {
                                             playing -> albumViewModel.setPlaying(false)
                                             albumSongs.any { it.id == albumViewModel.currentSongId.value } ->
@@ -430,21 +480,23 @@ fun SumUpAlbumScreen(
                                         }
                                     }
                             ) {
+                                LaunchedEffect(playPressed) {
+                                    if (playPressed) {
+                                        kotlinx.coroutines.delay(120)
+                                        playPressed = false
+                                    }
+                                }
                                 Icon(
-                                    modifier = Modifier
-                                        .size(25.dp),
+                                    modifier = Modifier.size(24.dp),
                                     tint = Color.Black,
                                     painter = painterResource(
                                         id = if (playing) R.drawable.ic_playing else R.drawable.play_svgrepo_com,
                                     ),
-                                    contentDescription = if (playing) "Pause" else "Play")
+                                    contentDescription = if (playing) "Pause" else "Play"
+                                )
                             }
                         }
                     }
-
-
-
-
                 }
 
             }
@@ -455,17 +507,13 @@ fun SumUpAlbumScreen(
                 repeat(albumSongs.size) {song ->
                     com.music.spotui.ui.components.SwipeToQueue(albumSongs[song]) {
 
+                    val track = albumSongs[song]
+                    val songQuery = com.music.spotui.di.SongPlayer.buildSpotifyPlayQuery(track.spotifyTrackId, track.title, track.singer)
+                    val isSongDownloading = com.music.spotui.di.Downloads.isDownloading(songQuery)
+                    val isSongDownloaded = com.music.spotui.data.preferences.isDownloaded(context, track.id.toString())
 
-                    var isLiked by remember {
-                        mutableStateOf(isSongLiked(context, albumSongs[song].id.toString()))
-                    }
-                    val likeState = albumViewModel.likeState.value
-                    LaunchedEffect(likeState){
-                        isLiked = isSongLiked(context, albumSongs[song].id.toString())
-                    }
-                    val songId = albumSongs[song].id
-
-                    val currentPlayingIndicatorColor = if(songId == albumViewModel.currentSongId.value) Color(AppPalette.toArgb()) else Color.White
+                    val songId = track.id
+                    val currentPlayingIndicatorColor = if(songId == albumViewModel.currentSongId.value) SpotifyGreen else Color.White
 
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -492,32 +540,52 @@ fun SumUpAlbumScreen(
                                 },
                             )
                     ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = albumSongs[song].title,
+                                color = currentPlayingIndicatorColor,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(top = 2.dp)
+                            ) {
+                                if (isSongDownloading) {
+                                    CircularProgressIndicator(
+                                        color = SpotifyGreen,
+                                        modifier = Modifier
+                                            .padding(end = 6.dp)
+                                            .size(13.dp),
+                                        strokeWidth = 1.8.dp
+                                    )
+                                } else if (isSongDownloaded) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(end = 6.dp)
+                                            .size(13.dp)
+                                            .clip(CircleShape)
+                                            .background(SpotifyGreen),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_download),
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(9.dp),
+                                            contentDescription = "Downloaded"
+                                        )
+                                    }
+                                }
 
-                        Row(
-                            horizontalArrangement = Arrangement.Start,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f).padding(end = 12.dp)
-                        ) {
-//                        GlideImage(
-//                            modifier = Modifier.size(60.dp),
-//                            model = albumSongs[song].coverUri,
-//                            contentScale = ContentScale.Crop,
-//                            contentDescription = ""
-//                        )
-                            Column {
-                                Text(
-                                    text = albumSongs[song].title,
-                                    color = currentPlayingIndicatorColor,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                )
+                                ExplicitBadge(isExplicit = albumSongs[song].explicit)
+
                                 Text(
                                     text = albumSongs[song].singer,
-                                    color = Color.Gray,
+                                    color = Color(0xFFB3B3B3),
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = FontWeight.Normal,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
@@ -525,34 +593,15 @@ fun SumUpAlbumScreen(
                         }
 
                         Icon(
+                            painter = painterResource(id = R.drawable.ic_dots),
+                            tint = Color(0xFF8E8E8E),
                             modifier = Modifier
-                                .size(20.dp)
+                                .size(18.dp)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
-                                ) {
-                                    if (isLiked) {
-                                        removeLikedSongId(context, songId.toString())
-                                    } else {
-                                        addLikedSongId(context, songId.toString())
-                                    }
-                                    isLiked = isSongLiked(context, songId.toString())
-                                    albumViewModel.updateLikeState(!albumViewModel.likeState.value)
-
-                                },
-                            painter = if (isLiked){
-                                painterResource(id = R.drawable.added)
-                            }
-                            else{
-                                painterResource(id = R.drawable.ic_add)
-                            }
-                            ,
-                            tint = if (isLiked){
-                                Color.White
-                            }else{
-                                Color.Gray
-                            },
-                            contentDescription = ""
+                                ) { menuSong = albumSongs[song] },
+                            contentDescription = "Options"
                         )
                     }
                     }
@@ -562,5 +611,43 @@ fun SumUpAlbumScreen(
             Spacer(modifier = Modifier.padding(80.dp))
         }
 
+        // Overlaid Spotify top bar
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(dominentColor.copy(alpha = topBarBgAlpha))
+                .statusBarsPadding()
+                .height(56.dp)
+                .padding(horizontal = 16.dp)
+        ) {
+            Icon(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { navController.navigateUp() },
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                tint = Color.White
+            )
+
+            AnimatedVisibility(
+                visible = showTopBarTitle,
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(200)),
+                modifier = Modifier.padding(start = 16.dp).weight(1f)
+            ) {
+                Text(
+                    text = album.firstOrNull()?.name.orEmpty(),
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
