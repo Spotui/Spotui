@@ -242,12 +242,23 @@ fun PlayerScreen(navController: NavController) {
             }
     }
 
-    // Warm the stream cache for the adjacent tracks so next/previous start instantly.
+    // Warm the stream cache & artwork for upcoming tracks so next/previous start instantly.
     LaunchedEffect(playerViewModel.currentSongId.value, queueSongs) {
         val idx = queueSongs.indexOfFirst { it.id == playerViewModel.currentSongId.value }
         if (idx >= 0) {
-            queueSongs.getOrNull(idx + 1)?.let { SongPlayer.prefetch(it.url, context) }
-            queueSongs.getOrNull(idx - 1)?.let { SongPlayer.prefetch(it.url, context) }
+            val upcoming = listOfNotNull(
+                queueSongs.getOrNull(idx + 1),
+                queueSongs.getOrNull(idx + 2),
+                queueSongs.getOrNull(idx - 1)
+            )
+            upcoming.forEach { song ->
+                SongPlayer.prefetch(song.url, context)
+                if (song.coverUri.isNotBlank()) {
+                    runCatching {
+                        com.bumptech.glide.Glide.with(context).load(song.coverUri).preload()
+                    }
+                }
+            }
         }
     }
 
