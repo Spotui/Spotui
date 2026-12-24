@@ -21,4 +21,5 @@ keystore.properties
 *.jks
 *.keystore
 /release/
-
+docs/DEVELOPMENT_GUIDE.md
+docs/SPOTIFY_PARITY_ROADMAP.md
