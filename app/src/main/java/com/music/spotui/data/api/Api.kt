@@ -272,7 +272,7 @@ class Api @Inject constructor(
         if (!SpotifyTokenProvider.ensureToken(context)) {
             emit(Response.Error("Spotify not authenticated — set sp_dc cookie")); return@flow
         }
-        Spotify.search(query, types = listOf("track", "album", "artist"), limit = 20).fold(
+        Spotify.search(query, types = listOf("track", "album", "artist", "playlist"), limit = 20).fold(
             onSuccess = { res ->
                 // Podcasts come from the REST catalog search (best-effort — a failure
                 // there must not blank out the music results).
@@ -284,6 +284,15 @@ class Api @Inject constructor(
                     songs = res.tracks?.items.orEmpty().map { it.toSongModel() },
                     albums = res.albums?.items.orEmpty().map { it.toAlbumModel() },
                     artists = res.artists?.items.orEmpty().map { it.toArtistModel() },
+                    playlists = res.playlists?.items.orEmpty().map { p ->
+                        com.music.spotui.data.entity.LibraryEntry(
+                            spotifyId = p.id,
+                            name = p.name,
+                            subtitle = "Playlist" + (p.owner?.displayName?.let { " • $it" } ?: ""),
+                            coverUri = p.images.firstOrNull()?.url ?: "",
+                            isPlaylist = true,
+                        )
+                    },
                     shows = podcasts?.shows?.items.orEmpty().map { it.toPodcastModel() },
                     episodes = podcasts?.episodes?.items.orEmpty().map { it.toEpisodeSongModel(null) },
                 )))
