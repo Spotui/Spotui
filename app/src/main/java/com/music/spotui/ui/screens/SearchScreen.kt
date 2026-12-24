@@ -194,7 +194,10 @@ fun SumUpSearchScreen(
     ){
         if (!isSearchActive) {
             item {
-                SearchTopBar(onAvatarClick = { showProfileDrawer = true })
+                SearchTopBar(
+                    onAvatarClick = { showProfileDrawer = true },
+                    onCameraClick = { navController.navigate(Routes.Scanner.route) }
+                )
             }
         }
 
@@ -969,7 +972,10 @@ private fun BrowseCategoryTile(
 }
 
 @Composable
-fun SearchTopBar(onAvatarClick: () -> Unit = {}) {
+fun SearchTopBar(
+    onAvatarClick: () -> Unit = {},
+    onCameraClick: () -> Unit = {},
+) {
     // Spotify Search Header: User avatar on left, Search title, Camera scanner on right (Screenshot 2)
     Row(
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1002,7 +1008,13 @@ fun SearchTopBar(onAvatarClick: () -> Unit = {}) {
             painter = painterResource(id = com.music.spotui.R.drawable.ic_camera),
             contentDescription = "Scan",
             tint = Color.White,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier
+                .size(24.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onCameraClick
+                )
         )
     }
 }

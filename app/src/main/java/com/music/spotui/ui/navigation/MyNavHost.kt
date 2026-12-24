@@ -36,6 +36,7 @@ import com.music.spotui.ui.screens.MusicSourceScreen
 import com.music.spotui.ui.screens.YouTubeLoginScreen
 import com.music.spotui.ui.screens.LocalFilesScreen
 import com.music.spotui.ui.screens.SpotiflacVerifyScreen
+import com.music.spotui.ui.screens.ScannerScreen
 import com.music.spotui.ui.screens.DownloadsScreen
 import com.music.spotui.ui.screens.HistoryScreen
 import com.music.spotui.ui.screens.HomeScreen
@@ -295,6 +296,14 @@ fun MyNavHost(
                 bottomBarPlayerState.value = playerState != ""
             }
             LocalFilesScreen(navHostController)
+        }
+
+        composable(Routes.Scanner.route) {
+            LaunchedEffect(Unit) {
+                bottomBarState.value = false
+                bottomBarPlayerState.value = false
+            }
+            ScannerScreen(navHostController)
         }
 
         composable(
