@@ -71,21 +71,43 @@ class Api @Inject constructor(
         }
     }
 
-    private fun SpotifyTrack.toSongModel(): SongsModel {
+    private fun SpotifyTrack.toSongModel(isLocalTrack: Boolean = false): SongsModel {
         val singer = artists.joinToString(", ") { it.name }
-        val cover = album?.images?.firstOrNull()?.url ?: ""
+        var cover = album?.images?.firstOrNull()?.url ?: ""
+        var albumName = album?.name ?: ""
+        val isLocalFile = isLocalTrack || id.isBlank() || uri?.startsWith("spotify:local:") == true
+
+        // Rebuild local files if present on device storage
+        val localDetail = if (isLocalFile) {
+            com.music.spotui.data.local.LocalMediaStoreScanner.findLocalMatchDetail(
+                context, name, singer, durationMs.toLong()
+            )
+        } else null
+
+        val playUrl = if (localDetail != null) {
+            if (cover.isBlank() && localDetail.coverUri.isNotBlank()) {
+                cover = localDetail.coverUri
+            }
+            if (albumName.isBlank() && localDetail.album.isNotBlank()) {
+                albumName = localDetail.album
+            }
+            localDetail.uri.toString()
+        } else {
+            com.music.spotui.di.SongPlayer.buildSpotifyPlayQuery(id, name, singer)
+        }
+
         return SongsModel(
             // Local files in a playlist have no track id; keyed by name they would all
             // share one id, which crashed lists keyed by id (#88, #91).
             id = stableId(if (id.isNotBlank()) "track:$id" else "local:$name|$singer"),
             title = name.take(128),
-            album = album?.name ?: "",
+            album = albumName,
             singer = singer,
             coverUri = cover,
             // Playback resolves the search text in this key against YouTube, but
             // keeps the Spotify id in the cache key so same-named tracks do not
             // reuse each other's stream.
-            url = com.music.spotui.di.SongPlayer.buildSpotifyPlayQuery(id, name, singer),
+            url = playUrl,
             spotifyTrackId = id,
             explicit = explicit,
             durationMs = durationMs,
@@ -547,7 +569,7 @@ class Api @Inject constructor(
         var loaded = false
         fetchAllPages(onPage = { items, _ ->
             loaded = true
-            emit(Response.Success(items.mapNotNull { it.track?.toSongModel() }))
+            emit(Response.Success(items.mapNotNull { it.track?.toSongModel(it.isLocal) }))
         }) { offset -> Spotify.playlistTracks(playlistId, limit = 100, offset = offset) }
         if (!loaded) emit(Response.Error("Couldn't load this playlist"))
     }
