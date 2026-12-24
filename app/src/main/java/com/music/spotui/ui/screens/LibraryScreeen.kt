@@ -393,7 +393,7 @@ fun SumUpLibraryScreen(
                             modifier = Modifier.size(24.dp)
                         )
                     }
-                } else if (entry.coverUri.isNotBlank()) {
+                } else {
                     GlideImage(
                         modifier = Modifier
                             .size(55.dp)
@@ -402,33 +402,15 @@ fun SumUpLibraryScreen(
                         contentScale = ContentScale.Crop,
                         contentDescription = ""
                     )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(55.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF282828)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_music_note),
-                            contentDescription = null,
-                            tint = Color(0xFF707070),
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
                 }
                 Column(modifier = Modifier.padding(start = 12.dp)) {
                     Text(text = entry.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (isLikedSongs) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_pin),
-                                contentDescription = "Pinned",
-                                tint = SpotifyGreen,
-                                modifier = Modifier
-                                    .size(13.dp)
-                                    .padding(end = 4.dp)
+                            Text(
+                                text = "📌 ",
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(end = 2.dp)
                             )
                         }
                         Text(
