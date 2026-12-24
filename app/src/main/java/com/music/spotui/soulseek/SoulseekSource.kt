@@ -16,22 +16,58 @@ object SoulseekSource {
     private const val TAG = "SoulseekSource"
     private const val CACHE_LIMIT_BYTES = 1L shl 30 // 1 GB of cached FLACs
 
+    /** What the last fetch did, for Settings: failures were silent before. */
+    @Volatile var lastStatus: String = "Not used yet"
+        private set
+
     /** Already-fetched FLAC for the track, or null. Cheap: no network. */
     fun cached(context: Context, cacheKey: String): File? =
         File(File(context.cacheDir, "slsk"), "$cacheKey.flac").takeIf { it.length() > 0 }
 
+    // One fetch per song at a time. Playback and a download of the same song both wrote
+    // <key>.flacpart and deleted it on a failed peer, wiping the other's transfer: every
+    // peer then looked wrong and the download fell back to m4a.
+    private val songLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
     /** Cached or freshly fetched FLAC for the track, or null. Blocking: IO only. */
-    fun flac(context: Context, cacheKey: String, title: String, artist: String, durationSec: Int): File? {
+    fun flac(
+        context: Context, cacheKey: String, title: String, artist: String, durationSec: Int,
+        // Checked between steps: a skipped song stops fetching and frees the client.
+        wanted: () -> Boolean = { true },
+    ): File? = synchronized(songLocks.getOrPut(cacheKey) { Any() }) {
+        fetchLocked(context, cacheKey, title, artist, durationSec, wanted)
+    }
+
+    private fun fetchLocked(
+        context: Context, cacheKey: String, title: String, artist: String, durationSec: Int,
+        wanted: () -> Boolean,
+    ): File? {
         val dir = File(context.cacheDir, "slsk").apply { mkdirs() }
         val file = File(dir, "$cacheKey.flac")
         if (file.length() > 0) return file.also { it.setLastModified(System.currentTimeMillis()) }
-        if (!login(context)) return null
-        val query = "${artist.substringBefore(",")} ${baseTitle(title)}".replace(Regex("""[^\p{L}\p{Nd}\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+        if (!wanted()) return null
+        if (!login(context)) {
+            lastStatus = "Can't log in: ${SoulseekClient.lastError ?: "unknown error"}"
+            return null
+        }
+        fun clean(s: String) = s.replace(Regex("""[^\p{L}\p{Nd}\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+        val artistWords = clean(artist.substringBefore(","))
+        val query = "$artistWords ${clean(baseTitle(title))}"
         // Peers answer by connecting to us; from behind NAT that takes a while.
-        val results = SoulseekClient.search(query, windowMs = 10_000)
-        val candidates = ranked(results, title, artist, durationSec)
+        var results = SoulseekClient.search(query, windowMs = 10_000)
+        var candidates = ranked(results, title, artist, durationSec)
+        if (candidates.isEmpty() && wanted()) {
+            // The server bans phrases (e.g. "Kendrick Lamar": 0 results) and peers ignore
+            // searches containing them. "*endrick *amar" matches the same files.
+            val wildQuery = "${wildcardWords(artistWords)} ${clean(baseTitle(title))}"
+            if (wildQuery != query) {
+                results = SoulseekClient.search(wildQuery, windowMs = 10_000)
+                candidates = ranked(results, title, artist, durationSec)
+            }
+        }
         if (candidates.isEmpty()) {
             Log.d(TAG, "no matching FLAC for \"$query\" (${results.size} results, ${results.count { it.isFlac }} FLAC)")
+            if (wanted()) lastStatus = "No matching FLAC for \"$query\" (${results.size} results)"
             return null
         }
         // Peers often refuse (queue full, they don't upload to accounts sharing nothing),
@@ -40,19 +76,21 @@ object SoulseekSource {
         val deadline = System.currentTimeMillis() + 150_000
         for (c in candidates.distinctBy { it.username }.take(4)) {
             val left = deadline - System.currentTimeMillis()
-            if (left < 10_000) break
-            val fetched = SoulseekClient.download(c, part, timeoutMs = minOf(90_000, left))
+            if (left < 10_000 || !wanted()) break
+            val fetched = SoulseekClient.download(c, part, timeoutMs = minOf(90_000, left), cancelled = { !wanted() })
             when {
                 !fetched -> Log.d(TAG, "fetch from ${c.username} failed: ${SoulseekClient.lastError ?: "timed out"}")
                 !isRightTrack(part, durationSec) -> Log.d(TAG, "${c.username}: not the expected FLAC, skipped")
                 part.renameTo(file) -> {
                     Log.d(TAG, "FLAC from ${c.username}: ${c.displayName}")
+                    lastStatus = "Got FLAC: ${c.displayName}"
                     trimCache(dir)
                     return file
                 }
             }
             part.delete()
         }
+        if (wanted()) lastStatus = "Found \"$query\" but no peer delivered it: ${SoulseekClient.lastError ?: "timed out"}"
         return null
     }
 
@@ -73,7 +111,11 @@ object SoulseekSource {
     internal fun baseTitle(title: String): String =
         title.substringBefore(" - ").replace(Regex("""\s*[(\[][^)\]]*[)\]]"""), "").trim().ifEmpty { title }
 
-    private val otherVersion = Regex("""\b(live|remix|instrumental|karaoke|acoustic|cover|sped|slowed|nightcore)\b""")
+    /** "Kendrick Lamar" → "*endrick *amar": Soulseek's partial-word match, dodging banned phrases. */
+    internal fun wildcardWords(words: String): String =
+        words.split(' ').joinToString(" ") { if (it.length >= 3) "*" + it.drop(1) else it }
+
+    private val otherVersion =Regex("""\b(live|remix|instrumental|karaoke|acoustic|cover|sped|slowed|nightcore)\b""")
 
     /**
      * Same song only: a FLAC whose file name holds the title and whose path holds the

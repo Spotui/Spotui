@@ -55,6 +55,7 @@ object SoulseekClient {
     private const val S_CONNECT_TO_PEER = 18
     private const val S_FILE_SEARCH = 26
     private const val S_CANT_CONNECT = 1001
+    private const val S_RELOGGED = 41
 
     // Peer-init codes
     private const val PI_PIERCE = 0
@@ -97,10 +98,25 @@ object SoulseekClient {
         @Volatile var done: Boolean = false,
         @Volatile var ok: Boolean = false,
         @Volatile var onProgress: ((Long, Long) -> Unit)? = null,
+        @Volatile var lastBytesAt: Long = 0,
+        @Volatile var socket: Socket? = null,
     )
 
     @Volatile var lastError: String? = null
         private set
+
+    /** Logged-in account name, or null. */
+    val loggedInAs: String? get() = username.takeIf { loggedIn }
+
+    // The server can drop the connection between a search and the transfer; searches
+    // and downloads then log back in with these instead of failing "not logged in".
+    @Volatile private var credentials: Pair<String, String>? = null
+
+    /** Times the server connection dropped unexpectedly (shown in Settings). */
+    @Volatile var drops = 0
+        private set
+
+    private fun relogin(): Boolean = credentials?.let { (u, p) -> ensureLoggedIn(u, p) } ?: false
 
     // ── Public API ───────────────────────────────────────────────────────────
 
@@ -124,9 +140,13 @@ object SoulseekClient {
             }
             sendLogin(user, password)
 
-            val ok = loginOk.poll(15, TimeUnit.SECONDS) ?: false
+            // No reply at all: the server ignores new-account logins from an IP that
+            // registered many recently. Say so instead of failing silently.
+            val ok = loginOk.poll(15, TimeUnit.SECONDS)
+                ?: false.also { if (lastError == null) lastError = "no reply from the Soulseek server" }
             if (ok) {
                 loggedIn = true
+                credentials = user to password
                 sendSetWaitPort(LISTEN_PORT)
                 startListener()
                 Log.d(TAG, "logged in as $user")
@@ -149,7 +169,7 @@ object SoulseekClient {
      * a query that already found good peers), or after [windowMs] at the latest.
      */
     fun search(query: String, windowMs: Long = 6_000, enoughFlac: Int = 4): List<SlskFile> {
-        if (!loggedIn) return emptyList()
+        if (!loggedIn && !relogin()) return emptyList()
         val token = nextToken()
         val bucket = CopyOnWriteArrayList<SlskFile>()
         searchResults[token] = bucket
@@ -173,14 +193,28 @@ object SoulseekClient {
      * peer's TransferRequest, accepts it, then receives the file bytes over an 'F'
      * connection. Blocking; returns true only when the full file was written.
      */
-    @Synchronized // one transfer at a time: the read loops route to a single activeDownload
+    // One transfer at a time: the read loops route to a single activeDownload. Its own
+    // lock, not @Synchronized: that one is login's, which waited out whole transfers.
+    private val transferLock = Any()
+
     fun download(
         file: SlskFile,
         outFile: File,
         timeoutMs: Long = 120_000,
         onProgress: ((Long, Long) -> Unit)? = null,
+        // Stop when the caller no longer needs the file (the song was skipped).
+        cancelled: () -> Boolean = { false },
+    ): Boolean = synchronized(transferLock) { downloadLocked(file, outFile, timeoutMs, onProgress, cancelled) }
+
+    private fun downloadLocked(
+        file: SlskFile,
+        outFile: File,
+        timeoutMs: Long,
+        onProgress: ((Long, Long) -> Unit)?,
+        cancelled: () -> Boolean,
     ): Boolean {
-        if (!loggedIn) { lastError = "not logged in"; return false }
+        if (cancelled()) { lastError = "cancelled"; return false }
+        if (!loggedIn && !relogin()) { lastError = "not logged in (${lastError ?: "reconnect failed"})"; return false }
         lastError = null
         val state = DownloadState(file.username, file.filename, expectedSize = file.size, outFile = outFile)
         state.onProgress = onProgress
@@ -198,19 +232,26 @@ object SoulseekClient {
             // The peer's TransferRequest / the file transfer are handled by the read
             // loops, which push completion into state.events.
             val deadline = System.currentTimeMillis() + timeoutMs
-            while (!state.done && System.currentTimeMillis() < deadline) {
+            // Past the deadline, keep going (up to 2 min) while bytes still arrive: a slow
+            // peer was cut off at 28.9 of 29 MB and the nearly finished file thrown away.
+            fun waiting(now: Long) = now < deadline ||
+                (now < deadline + 120_000 && now - state.lastBytesAt < 15_000)
+            while (!state.done && waiting(System.currentTimeMillis())) {
+                if (cancelled()) { lastError = "cancelled"; break }
                 val ev = state.events.poll(2, TimeUnit.SECONDS) ?: continue
                 when (ev) {
                     "denied", "failed" -> { state.done = true; state.ok = false }
                 }
             }
-            if (!state.done) lastError = "timed out waiting for ${file.username}"
+            if (!state.done && lastError == null) lastError = "timed out waiting for ${file.username}"
             return state.ok
         } catch (e: Exception) {
             lastError = e.message ?: "download error"
             Log.e(TAG, "download failed", e)
             return false
         } finally {
+            // An abandoned transfer must stop writing: the next peer reuses outFile.
+            if (!state.done) runCatching { state.socket?.close() }
             if (activeDownload === state) activeDownload = null
         }
     }
@@ -260,6 +301,7 @@ object SoulseekClient {
                         addrWaiters[user]?.offer(ip to port)
                     }
                     S_CONNECT_TO_PEER -> handleConnectToPeer(r)
+                    S_RELOGGED -> lastError = "this Soulseek account logged in elsewhere"
                     else -> { /* ignore the many messages we don't need */ }
                 }
             }
@@ -267,6 +309,8 @@ object SoulseekClient {
             Log.d(TAG, "server loop ended: ${e.message}")
         } finally {
             loginOk.offer(false)
+            if (loggedIn && lastError == null) lastError = "server closed the connection"
+            if (loggedIn) { drops++; Log.w(TAG, "server connection lost: $lastError") }
             loggedIn = false
         }
     }
@@ -495,6 +539,7 @@ object SoulseekClient {
     private fun fileConnectionLoop(s: Socket, pierceToken: Int = 0, din: DataInputStream? = null) {
         val dl = activeDownload ?: run { runCatching { s.close() }; return }
         val input = din ?: DataInputStream(s.getInputStream())
+        dl.socket = s
         try {
             // FileTransferInit: raw uint32 token identifying the transfer.
             val token = readRawInt(input)
@@ -517,6 +562,7 @@ object SoulseekClient {
                     if (n < 0) break
                     fileOut.write(buf, 0, n)
                     received += n
+                    dl.lastBytesAt = System.currentTimeMillis()
                     // Throttle progress callbacks to ~every 256 KB.
                     if (received - lastNotified >= 256 * 1024) {
                         lastNotified = received

@@ -35,7 +35,6 @@ import com.music.spotui.ui.screens.DeezerIntroScreen
 import com.music.spotui.ui.screens.MusicSourceScreen
 import com.music.spotui.ui.screens.YouTubeLoginScreen
 import com.music.spotui.ui.screens.LocalFilesScreen
-import com.music.spotui.ui.screens.SpotiflacVerifyScreen
 import com.music.spotui.ui.screens.ScannerScreen
 import com.music.spotui.ui.screens.DownloadsScreen
 import com.music.spotui.ui.screens.HistoryScreen
@@ -241,6 +240,39 @@ fun MyNavHost(
             SettingsScreen(navHostController)
         }
 
+        composable(Routes.MornyeVerify.route) {
+            LaunchedEffect(Unit) {
+                bottomBarState.value = false
+                bottomBarPlayerState.value = false
+            }
+            com.music.spotui.ui.screens.MornyeVerifyScreen(navHostController)
+        }
+
+        composable(Routes.Wrapped.route) {
+            LaunchedEffect(playerState) {
+                bottomBarState.value = true
+                bottomBarPlayerState.value = playerState != ""
+            }
+            com.music.spotui.ui.screens.WrappedHubScreen(navHostController)
+        }
+
+        composable(Routes.WrappedStory.route) {
+            // Full-screen story: no bottom bar or mini player over it.
+            LaunchedEffect(Unit) {
+                bottomBarState.value = false
+                bottomBarPlayerState.value = false
+            }
+            com.music.spotui.ui.screens.WrappedScreen(navHostController)
+        }
+
+        composable("${Routes.WrappedList.route}/{kind}") { entry ->
+            LaunchedEffect(playerState) {
+                bottomBarState.value = true
+                bottomBarPlayerState.value = playerState != ""
+            }
+            com.music.spotui.ui.screens.WrappedListScreen(navHostController, entry.arguments?.getString("kind").orEmpty())
+        }
+
         composable(Routes.History.route){
             LaunchedEffect(playerState) {
                 bottomBarState.value = true
@@ -304,20 +336,6 @@ fun MyNavHost(
                 bottomBarPlayerState.value = false
             }
             ScannerScreen(navHostController)
-        }
-
-        composable(
-            "${Routes.SpotiflacVerify.route}?next={next}",
-            arguments = listOf(navArgument("next") { defaultValue = "" }),
-        ) { navBackStackEntry ->
-            LaunchedEffect(playerState) {
-                bottomBarState.value = false
-                bottomBarPlayerState.value = playerState != ""
-            }
-            SpotiflacVerifyScreen(
-                navHostController,
-                next = navBackStackEntry.arguments?.getString("next").orEmpty(),
-            )
         }
 
         composable(

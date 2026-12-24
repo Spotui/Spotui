@@ -172,6 +172,8 @@ fun HomeFeedContent(navController: NavController, feed: HomeFeedModel) {
                     HomeShortcutGrid(navController, section.items.take(8))
                 }
             }
+            // Like Spotify's Home in December: "Your 2026 Wrapped" under the shortcuts.
+            if (isWrappedSeason()) item { WrappedHomeSection(navController) }
             items(carousels.size) { i ->
                 HomeFeedSection(navController, carousels[i])
             }
@@ -244,6 +246,7 @@ private fun HomeHeaderRow(navController: NavController, onAvatarClick: () -> Uni
         ) {
             // Home is the music view, so "Music" is the selected (green) pill.
             HomePill("Music", selected = true) {}
+            HomePill("Wrapped") { navController.navigate(Routes.Wrapped.route) }
             HomePill("Local files") { navController.navigate(Routes.LocalFiles.route) }
             HomePill("History") { navController.navigate(Routes.History.route) }
         }

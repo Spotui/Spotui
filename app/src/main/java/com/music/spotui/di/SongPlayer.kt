@@ -48,17 +48,12 @@ object SongPlayer {
     // cache hit can restore the correct source badge.
     private val sourceCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    // ── Lossless (SpotiFLAC) ──
-    // When enabled, playback first tries to resolve a lossless FLAC stream (Tidal/
-    // Amazon via SpotiFLAC's free community proxies) for the current track and only
-    // falls back to YouTube if no FLAC is available or the proxies are throttled.
-    // Trades a little first-tap latency for true lossless audio.
+    // ── Lossless (Soulseek FLAC) ──
     @Volatile var losslessStreaming = true
-    @Volatile var losslessHiRes = true
 
     // Source kill-switches. The Spotify web player is currently broken (off).
-    // YouTube is the last-resort fallback, kept on so tracks SpotiFLAC misses or
-    // can't serve during a proxy cooldown still play — with the wrong-song guards
+    // YouTube is the last-resort fallback, kept on so tracks no other source has
+    // still play — with the wrong-song guards
     // (videoId match check + artist/title scoring + candidate fallback).
     @Volatile var webPlayerEnabled = false
     @Volatile var youtubeEnabled = true
@@ -67,15 +62,15 @@ object SongPlayer {
     // When enabled and a Deezer account is logged in (ARL stored), playback tries
     // Deezer FIRST (ISRC → Deezer track → encrypted CDN stream, decrypted on the
     // fly by DeezerDataSource). Quality follows the account tier: free → MP3 128,
-    // Premium → MP3 320 / FLAC. Falls back to SpotiFLAC/YouTube on any miss.
+    // Premium → MP3 320 / FLAC. Falls back to Soulseek/YouTube on any miss.
     @Volatile var deezerEnabled = true
 
     // Soulseek P2P as the last lossless fallback (see SoulseekSource).
     @Volatile var soulseekEnabled = true
 
     // Which engine is feeding the CURRENT track, for the on-screen source badge.
-    // "Lossless" (SpotiFLAC: Tidal/Qobuz/Amazon) is NOT Spotify — surfaced so the
-    // user knows real Spotify vs a lossless mirror vs the YouTube fallback.
+    // "Lossless" (Soulseek) is NOT Spotify — surfaced so the
+    // user knows real Spotify vs a lossless copy vs the YouTube fallback.
     @Volatile var currentSource: String = "YouTube"
         private set
     // Human-readable quality of the CURRENT stream (e.g. "FLAC 16-bit",
@@ -326,7 +321,10 @@ object SongPlayer {
         }
     }
 
-    private suspend fun startStream(song: String, streamUrl: String, appContext: Context, mimeType: String? = streamMimeType(streamUrl)) {
+    private suspend fun startStream(
+        song: String, streamUrl: String, appContext: Context,
+        mimeType: String? = streamMimeType(streamUrl), lookahead: Boolean = true,
+    ) {
         withContext(Dispatchers.Main) {
             if (currentRequest != song) return@withContext
             ensurePlayer(appContext)
@@ -340,8 +338,8 @@ object SongPlayer {
             player!!.playWhenReady = true
         }
         startPositionWatch()
-        // Quick-start songs trigger it after their own upgrade instead.
-        if (!wantsQuickStart(song, appContext)) soulseekLookahead(appContext)
+        // A replay (stream cached, so no quick start) upgrades too; quick start calls it itself.
+        if (lookahead) upgradeToFlac(song, appContext)
     }
 
     private fun streamFailed(song: String, appContext: Context) {
@@ -354,10 +352,10 @@ object SongPlayer {
         }
     }
 
-    // Lossless lookups take ~20 s against ~4 s for YouTube, so a fresh lossless track
-    // starts on YouTube and switches over when the FLAC is ready.
+    // A FLAC takes seconds (Tidal/Qobuz) to minutes (Soulseek), so a fresh lossless track
+    // starts on the usual source (Deezer / YouTube) and switches over when the FLAC is ready.
     private fun wantsQuickStart(song: String, ctx: Context): Boolean =
-        losslessStreaming && youtubeEnabled &&
+        losslessStreaming && losslessOn(ctx) &&
             com.music.spotui.data.preferences.currentStreamingQuality(ctx).lossless &&
             !song.startsWith("content://") && !song.startsWith("file://") &&
             !streamCache.containsKey(song) &&
@@ -368,8 +366,71 @@ object SongPlayer {
     private fun soulseekOn(ctx: Context): Boolean =
         soulseekEnabled && com.music.spotui.data.preferences.isSoulseekEnabled(ctx)
 
+    private fun mornyeOn(ctx: Context): Boolean = com.music.spotui.data.preferences.isMornyeEnabled(ctx)
+
+    private fun losslessOn(ctx: Context): Boolean = mornyeOn(ctx) || soulseekOn(ctx)
+
+    /** A FLAC already fetched for [key]: Tidal/Qobuz's cache, then Soulseek's. */
+    private fun cachedLossless(ctx: Context, key: String): Pair<java.io.File, String>? {
+        if (mornyeOn(ctx)) com.music.spotui.lossless.MornyeSource.cached(ctx, key)?.let { return it.file to it.provider }
+        if (soulseekOn(ctx)) com.music.spotui.soulseek.SoulseekSource.cached(ctx, key)?.let { return it to "Soulseek" }
+        return null
+    }
+
+    /** Fetch a FLAC: Tidal/Qobuz first (seconds), then Soulseek (minutes). Blocking. */
+    private fun fetchLossless(ctx: Context, key: String, trackInfo: com.music.spotui.lossless.LosslessSource.TrackInfo, wanted: () -> Boolean): Pair<java.io.File, String>? {
+        // Tidal/Qobuz match exactly by ISRC; look it up when the queue didn't carry it.
+        val info = if (trackInfo.isrc.isNotBlank() || !key.matches(Regex("[0-9A-Za-z]{22}"))) trackInfo else
+            runCatching { kotlinx.coroutines.runBlocking { com.metrolist.spotify.Spotify.track(key).getOrNull()?.isrc } }
+                .getOrNull()?.takeIf { it.isNotBlank() }?.let { trackInfo.copy(isrc = it) } ?: trackInfo
+        if (mornyeOn(ctx)) {
+            runCatching { com.music.spotui.lossless.MornyeSource.flac(ctx, key, info, wanted) }
+                .onFailure { Log.w(TAG, "Tidal/Qobuz lookup failed: ${it.message}") }
+                .getOrNull()?.let { return it.file to it.provider }
+        }
+        if (soulseekOn(ctx) && info.artist.isNotBlank() && wanted()) {
+            runCatching { com.music.spotui.soulseek.SoulseekSource.flac(ctx, key, info.title, info.artist, info.durationSec, wanted) }
+                .getOrNull()?.let { return it to "Soulseek" }
+        }
+        return null
+    }
+
     private fun soulseekKey(song: String): String =
         trackIdRegistry[song] ?: spotifyTrackIdForPlayback(song) ?: song.hashCode().toUInt().toString()
+
+    /**
+     * Fetch the playing [song]'s FLAC in the background and switch to it seamlessly.
+     * Called however a track starts (tap, gapless advance, crossfade); without that,
+     * auto-advanced tracks were never upgraded. Then looks ahead to the next track.
+     */
+    private fun upgradeToFlac(song: String, ctx: Context) {
+        val wanted = losslessStreaming && losslessOn(ctx) &&
+            com.music.spotui.data.preferences.currentStreamingQuality(ctx).lossless &&
+            !isLosslessSource(song) && !song.startsWith("content://") && !song.startsWith("file://") &&
+            com.music.spotui.data.preferences.downloadedPathForQuery(ctx, song) == null &&
+            alternativeStreamForPlayback(song, ctx) == null
+        if (!wanted) { soulseekLookahead(ctx); return }
+        scope.launch {
+            val better = losslessFetch(song, ctx)
+            soulseekLookahead(ctx)
+            if (better != null && currentRequest == song) swapToLossless(song, better)
+        }
+    }
+
+    /**
+     * Fetch [song] as FLAC (Tidal/Qobuz, then Soulseek; blocking) and remember it as the
+     * song's stream. Null when no source has a matching file.
+     */
+    private fun losslessFetch(song: String, ctx: Context, wanted: () -> Boolean = { currentRequest == song }): String? {
+        val info = losslessTrackInfo(song)
+        if (info.title.isBlank()) return null
+        val (file, provider) = fetchLossless(ctx, soulseekKey(song), info, wanted) ?: return null
+        val url = android.net.Uri.fromFile(file).toString()
+        streamCache[song] = url
+        sourceCache[song] = "Lossless • $provider"
+        qualityCache[song] = "FLAC"
+        return url
+    }
 
     // One look-ahead at a time; the client moves one file at a time anyway.
     private val lookaheadLock = kotlinx.coroutines.sync.Mutex()
@@ -380,7 +441,7 @@ object SongPlayer {
      * skipped song's file is wasted data.
      */
     private fun soulseekLookahead(ctx: Context) {
-        if (!soulseekOn(ctx) || !losslessStreaming || !youtubeEnabled) return
+        if (!losslessOn(ctx) || !losslessStreaming || !youtubeEnabled) return
         if (!com.music.spotui.data.preferences.currentStreamingQuality(ctx).lossless) return
         val state = boundState ?: return
         if (lookaheadLock.isLocked) return
@@ -394,11 +455,18 @@ object SongPlayer {
                 val query = next.url
                 if (com.music.spotui.data.preferences.downloadedPathForQuery(ctx, query) != null) return@withLock
                 val key = soulseekKey(query)
-                if (com.music.spotui.soulseek.SoulseekSource.cached(ctx, key) != null) return@withLock
+                if (cachedLossless(ctx, key) != null) return@withLock
                 val info = losslessTrackInfo(query)
-                if (info.title.isBlank() || info.artist.isBlank()) return@withLock
-                Log.d(TAG, "look-ahead: fetching ${info.title} from Soulseek")
-                runCatching { com.music.spotui.soulseek.SoulseekSource.flac(ctx, key, info.title, info.artist, info.durationSec) }
+                if (info.title.isBlank()) return@withLock
+                Log.d(TAG, "look-ahead: fetching ${info.title} as FLAC")
+                // Stop once it's neither next nor playing (the queue or track changed).
+                fun stillWanted(): Boolean {
+                    if (currentRequest == query) return true
+                    val q = state.queue.value
+                    val cur = q.indexOfFirst { it.id == state.songId.value }
+                    return cur >= 0 && q.getOrNull(cur + 1)?.url == query
+                }
+                fetchLossless(ctx, key, info, ::stillWanted)
             }
         }
     }
@@ -406,45 +474,23 @@ object SongPlayer {
     private fun isLosslessSource(song: String): Boolean =
         sourceCache[song]?.startsWith("Lossless") == true || qualityCache[song] == "FLAC"
 
-    private suspend fun quickStartThenUpgrade(song: String, ctx: Context) = kotlinx.coroutines.coroutineScope {
-        val quality = com.music.spotui.data.preferences.currentStreamingQuality(ctx)
-        val best = async { resolveStreamUrl(song, ctx, allowYouTube = false) }
-        val quick = async { resolveYtPlayback(song, quality.audioQuality, ctx) }
-        val bestFirst = kotlinx.coroutines.selects.select<Boolean> {
-            best.onAwait { true }
-            quick.onAwait { false }
-        }
-        // Lossless was ready first: play it straight away.
-        val early = if (bestFirst) best.await()?.takeIf { isLosslessSource(song) } else null
-        if (early != null) {
-            quick.cancel()
+    private suspend fun quickStartThenUpgrade(song: String, ctx: Context) {
+        // The usual chain first (Soulseek cache, Deezer, YouTube): plays within seconds.
+        val fast = resolveStreamUrl(song, ctx)
+        if (currentRequest != song) return
+        if (fast != null) {
             currentSource = sourceCache[song] ?: currentSource
             currentQuality = qualityCache[song].orEmpty()
-            startStream(song, early, ctx, streamMimeType(early, sourceCache[song].orEmpty()))
-            return@coroutineScope
+            startStream(song, fast, ctx, streamMimeType(fast, sourceCache[song].orEmpty()), lookahead = false)
+            upgradeToFlac(song, ctx) // no-op (just the look-ahead) when already lossless
+            return
         }
-        val fast = quick.await()
-        if (currentRequest != song) return@coroutineScope
-        if (fast != null) {
-            currentSource = "YouTube"
-            currentQuality = ytQualityLabel(fast)
-            startStream(song, fast.streamUrl, ctx)
-        }
-        val better = best.await()
-        // This song's lookup is done; use the time left for the next one.
+        // Nothing else plays it: wait for the FLAC.
+        val better = withContext(Dispatchers.IO) { losslessFetch(song, ctx) }
         soulseekLookahead(ctx)
-        if (currentRequest != song) return@coroutineScope
-        when {
-            better != null && isLosslessSource(song) && fast != null -> swapToLossless(song, better)
-            better != null && fast == null -> startStream(song, better, ctx, streamMimeType(better, sourceCache[song].orEmpty()))
-            fast == null -> streamFailed(song, ctx)
-            else -> {
-                // No lossless copy: remember the YouTube stream so a replay starts at once.
-                streamCache[song] = fast.streamUrl
-                sourceCache[song] = "YouTube"
-                qualityCache[song] = ytQualityLabel(fast)
-            }
-        }
+        if (currentRequest != song) return
+        if (better != null) startStream(song, better, ctx, streamMimeType(better, sourceCache[song].orEmpty()), lookahead = false)
+        else streamFailed(song, ctx)
     }
 
     /**
@@ -504,12 +550,41 @@ object SongPlayer {
         }
         if (!stillOn()) return false
         withContext(Dispatchers.Main) { sp.playWhenReady = true }
+        // Audio output starts ~100-200 ms after play(), so the FLAC came in that far
+        // behind: a small audible jump back. Line it up while it is still muted.
+        val offset = alignMuted(sp, primary, ::stillOn)
+        if (!stillOn()) return false
+        if (!withContext(Dispatchers.Main) { primary.isPlaying }) { cancelCrossfade(); return false }
+        Log.d(TAG, "lossless lined up to ${offset} ms of the stream")
         preloadedNext = null // the promoted player starts without anything queued ahead
         performCrossfade(400, djMode = false)
         currentSource = sourceCache[song] ?: currentSource
         currentQuality = qualityCache[song].orEmpty()
         Log.d(TAG, "switched seamlessly to $currentSource for: $song")
         return true
+    }
+
+    /**
+     * Nudges [sp] (playing, muted) onto [primary]'s position. Both positions are read
+     * in one main-thread pass, so they describe the same instant; ExoPlayer reports
+     * them from the audio output, latency included. Returns the remaining offset (ms).
+     */
+    private suspend fun alignMuted(sp: ExoPlayer, primary: ExoPlayer, stillOn: () -> Boolean): Long {
+        var offset = 0L
+        repeat(4) {
+            var waited = 0
+            while (stillOn() && waited < 2_000 &&
+                withContext(Dispatchers.Main) { !(sp.isPlaying && sp.playbackState == Player.STATE_READY) }
+            ) { delay(20); waited += 20 }
+            delay(250) // the reported position settles once output is running
+            val samples = (1..5).map {
+                withContext(Dispatchers.Main) { sp.currentPosition - primary.currentPosition }.also { delay(30) }
+            }
+            offset = samples.sorted()[2] // median: one late read must not cause a seek
+            if (kotlin.math.abs(offset) <= ALIGN_TOLERANCE_MS || !stillOn()) return offset
+            withContext(Dispatchers.Main) { sp.seekTo((sp.currentPosition - offset).coerceAtLeast(0)) }
+        }
+        return offset
     }
 
     /** Plain switch at the same position (used when paused or if lining up failed). */
@@ -590,6 +665,28 @@ object SongPlayer {
         }
     }
 
+    /**
+     * Resolve the stream (Deezer or YouTube, whichever a tap would pick) for the top
+     * search results while the user reads the list, so tapping one starts at once.
+     * Unlike [prefetch] this runs with Deezer and Lossless on: the resolve is the same
+     * one a tap does, only earlier, and a Lossless pick still upgrades after it starts.
+     */
+    suspend fun prefetchSearch(songs: List<com.music.spotui.data.entity.SongsModel>, context: Context) {
+        val app = context.applicationContext
+        if (webPlaybackActive()) return
+        kotlinx.coroutines.coroutineScope {
+            songs.filter { !streamCache.containsKey(it.url) }.map { song ->
+                async {
+                    val url = runCatching { resolveStreamUrl(song.url, app) }.getOrNull() ?: return@async
+                    withContext(Dispatchers.IO) { cacheIntro(url, app) }
+                    // CDN links expire (Deezer's sooner than YouTube's); don't keep one from search for long.
+                    scope.launch { delay(SEARCH_PREFETCH_TTL_MS); streamCache.remove(song.url, url) }
+                }
+            }.forEach { it.await() }
+        }
+    }
+    private const val SEARCH_PREFETCH_TTL_MS = 15 * 60_000L
+
     // ── Intro preloading (instant playback) ──
     // Resolving the stream URL hides most latency, but ExoPlayer still has to open the
     // connection and buffer the first segment on tap. We pre-cache the first ~1 MB (≈20–40s
@@ -653,13 +750,12 @@ object SongPlayer {
         song: String,
         appContext: Context,
         forPlayback: Boolean = false,
-        allowYouTube: Boolean = true,
         maxRetries: Int = 3,
     ): String? {
         var lastResult: String? = null
         for (attempt in 1..maxRetries) {
             if (currentRequest != song && forPlayback) return null
-            lastResult = resolveStreamUrl(song, appContext, forPlayback, allowYouTube)
+            lastResult = resolveStreamUrl(song, appContext, forPlayback)
             if (lastResult != null) return lastResult
             if (attempt < maxRetries) {
                 Log.w(TAG, "resolveStreamUrl attempt $attempt returned null for: $song — waiting for network interface to settle (attempt ${attempt + 1}/$maxRetries)")
@@ -677,7 +773,6 @@ object SongPlayer {
         song: String,
         appContext: Context,
         forPlayback: Boolean = false,
-        allowYouTube: Boolean = true,
     ): String? {
         // Imported local files: the play query IS the file's content:// / file:// URI.
         // ExoPlayer plays it directly (FLAC/MP3/WAV/… via its built-in extractors).
@@ -720,6 +815,15 @@ object SongPlayer {
             }
             return android.net.Uri.fromFile(java.io.File(path)).toString()
         }
+        // A FLAC fetched earlier (look-ahead or a past play) starts right away.
+        if (losslessOn(appContext) && com.music.spotui.data.preferences.currentStreamingQuality(appContext).lossless) {
+            cachedLossless(appContext, soulseekKey(song))?.let { (file, provider) ->
+                if (forPlayback) { currentSource = "Lossless • $provider"; currentQuality = "FLAC" }
+                sourceCache[song] = "Lossless • $provider"
+                qualityCache[song] = "FLAC"
+                return android.net.Uri.fromFile(file).toString()
+            }
+        }
         streamCache[song]?.let { cachedUrl ->
             // Source choices take effect immediately; never let a URL cached under the
             // previous choice silently keep using that provider.
@@ -745,15 +849,6 @@ object SongPlayer {
         // Quality for the current network (Wi-Fi vs cellular), from Settings.
         val quality = com.music.spotui.data.preferences.currentStreamingQuality(appContext)
 
-        // A Soulseek FLAC fetched earlier (look-ahead or a past play) starts right away.
-        if (soulseekOn(appContext) && quality.lossless) {
-            com.music.spotui.soulseek.SoulseekSource.cached(appContext, soulseekKey(song))?.let { file ->
-                if (forPlayback) { currentSource = "Lossless • Soulseek"; currentQuality = "FLAC" }
-                sourceCache[song] = "Lossless • Soulseek"
-                qualityCache[song] = "FLAC"
-                return android.net.Uri.fromFile(file).toString()
-            }
-        }
 
         // Deezer — preferred, but when Lossless is selected a FREE Deezer account only
         // yields MP3. In that case we HOLD the MP3 as a fallback and try the real FLAC
@@ -789,47 +884,6 @@ object SongPlayer {
             }
         }
 
-        // Lossless FLAC: SpotiFLAC gated (if verified) + Tidal/community, ISRC-matched.
-        if (losslessStreaming && quality.lossless) {
-            (trackIdRegistry[song] ?: spotifyTrackIdForPlayback(song))?.let { spotifyId ->
-                val r = kotlinx.coroutines.withTimeoutOrNull(15_000) {
-                    com.music.spotui.lossless.LosslessSource.resolve(appContext, spotifyId, losslessTrackInfo(song), losslessHiRes)
-                }
-                if (r is com.music.spotui.lossless.LosslessSource.Result.Success) {
-                    val flacQuality = "FLAC ${r.track.quality}-bit"
-                    if (forPlayback) {
-                        currentSource = "Lossless • ${r.track.provider}"
-                        currentQuality = flacQuality
-                    }
-                    streamCache[song] = r.track.url
-                    sourceCache[song] = "Lossless • ${r.track.provider}"
-                    qualityCache[song] = flacQuality
-                    return r.track.url
-                } else {
-                    Log.d(TAG, "lossless miss ($r) for: $song")
-                }
-            }
-        }
-
-        // Soulseek (P2P) when the lossless servers have nothing. A peer can take a
-        // minute, so only for the background upgrade, while another stream plays.
-        if (soulseekOn(appContext) && !allowYouTube && quality.lossless) {
-            val info = losslessTrackInfo(song)
-            val key = soulseekKey(song)
-            if (info.title.isNotBlank() && info.artist.isNotBlank()) {
-                val file = runCatching {
-                    com.music.spotui.soulseek.SoulseekSource.flac(appContext, key, info.title, info.artist, info.durationSec)
-                }.getOrNull()
-                if (file != null) {
-                    val url = android.net.Uri.fromFile(file).toString()
-                    streamCache[song] = url
-                    sourceCache[song] = "Lossless • Soulseek"
-                    qualityCache[song] = "FLAC"
-                    return url
-                }
-            }
-        }
-
         fun useHeldDeezer(r: com.music.spotui.deezer.DeezerSource.Result.Success): String {
             Log.d(TAG, "using Deezer MP3 fallback for: $song")
             if (forPlayback) { currentSource = "Deezer"; currentQuality = r.qualityLabel }
@@ -840,7 +894,7 @@ object SongPlayer {
         }
         // Deezer MP3 320 (held above) before YouTube; MP3 128 only if YouTube fails.
         heldDeezer?.takeIf { !it.lowBitrate }?.let { return useHeldDeezer(it) }
-        if (!youtubeEnabled || !allowYouTube) {
+        if (!youtubeEnabled) {
             if (!youtubeEnabled) Log.w(TAG, "YouTube fallback disabled — no stream for: $song")
             return heldDeezer?.let(::useHeldDeezer)
         }
@@ -1268,6 +1322,83 @@ object SongPlayer {
         return ordered.map { it.id }.distinct()
     }
 
+    // ── Saved YouTube matches ──
+    // Which video a track resolved to never changes (stream URLs expire in hours), so
+    // it is kept across launches in an SQLite table. Opened playlists and liked songs
+    // are matched ahead in the background, so tapping one goes straight to its stream.
+    private const val WARM_LIMIT = 120
+    private val warmQueue = java.util.concurrent.LinkedBlockingDeque<String>()
+    private val warmSeen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var warmJob: kotlinx.coroutines.Job? = null
+    @Volatile private var warmDone = 0
+
+    /** By Spotify id when the query carries one, so a changed search text keeps its match. */
+    private fun matchKey(query: String): String =
+        spotifyTrackIdForPlayback(query)?.let { "sp:$it" } ?: query
+
+    private fun matchStore(ctx: Context) = com.music.spotui.data.local.YtMatchStore.get(ctx, ::matchKey)
+
+    private fun savedMatch(ctx: Context, query: String): String? =
+        runCatching { matchStore(ctx).get(matchKey(query)) }.getOrNull()
+
+    private fun rememberMatch(ctx: Context, query: String, videoId: String) {
+        runCatching { if (savedMatch(ctx, query) != videoId) matchStore(ctx).put(matchKey(query), videoId) }
+    }
+
+    /** Whether search should run its YouTube Music search alongside Spotify's. */
+    fun searchMatchingOn(): Boolean = youtubeEnabled && !webPlaybackActive()
+
+    /**
+     * Pair Spotify search results with a YouTube Music search for the same text, run at
+     * the same time, so a tapped result skips the YouTube search and goes straight to
+     * its stream. Only confident matches (same scoring as playback) are saved, and a
+     * saved match is never replaced: a miss just falls back to the usual lookup.
+     */
+    fun matchSearchResults(songs: List<com.music.spotui.data.entity.SongsModel>, ytHits: List<SongItem>, context: Context) {
+        if (ytHits.isEmpty()) return
+        val app = context.applicationContext
+        for (song in songs) {
+            if (spotifyTrackIdForPlayback(song.url) == null || savedMatch(app, song.url) != null) continue
+            val meta = TrackMatchMetadata(title = song.title, artist = song.singer, album = song.album, isrc = "")
+            val best = ytHits
+                .filter { it.explicit == song.explicit } // same edition, as playback picks
+                .map { ytmusicTransferScore(it, meta, song.durationMs) }
+                .filter { it.isAcceptableMatch() }
+                .maxByOrNull { it.score } ?: continue
+            Log.d(TAG, "search match: '${song.title}' -> '${best.item.title}' (${best.item.id}) score=${"%.2f".format(best.score)}")
+            rememberMatch(app, song.url, best.item.id)
+        }
+    }
+
+    /**
+     * Queue YouTube matching for [queries] not matched yet. [first]: an opened playlist,
+     * matched before what was queued earlier (liked songs). Wi-Fi only, at most
+     * [WARM_LIMIT] searches per launch, 2 s apart so YouTube's bot check stays quiet.
+     * Needs the songs registered (CurrentSongState.registerForPlayback) for accurate scoring.
+     */
+    fun warmMatches(queries: List<String>, context: Context, first: Boolean = false) {
+        val app = context.applicationContext
+        if (!youtubeEnabled || webPlaybackActive()) return
+        // Deezer streams these itself; YouTube is only its fallback.
+        if (deezerEnabled && com.music.spotui.data.preferences.isDeezerEnabled(app)) return
+        val fresh = queries.filter { it.isNotBlank() && warmSeen.add(it) }
+        if (first) fresh.asReversed().forEach(warmQueue::addFirst) else fresh.forEach(warmQueue::addLast)
+        if (warmJob?.isActive == true) return
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        warmJob = scope.launch {
+            var matched = 0
+            while (isActive && warmDone < WARM_LIMIT) {
+                val q = warmQueue.pollFirst() ?: break
+                if (savedMatch(app, q) != null) continue
+                if (cm.isActiveNetworkMetered) { warmQueue.clear(); warmSeen.clear(); break }
+                runCatching { resolveVideoCandidates(q).firstOrNull() }.getOrNull()?.let { rememberMatch(app, q, it); matched++ }
+                warmDone++
+                kotlinx.coroutines.delay(2_000)
+            }
+            if (matched > 0) Log.d(TAG, "matched $matched songs ahead (${runCatching { matchStore(app).count() }.getOrDefault(0)} saved)")
+        }
+    }
+
     /**
      * Resolves a playable YouTube stream for [query], falling back through up to
      * 3 ranked video candidates when one has no obtainable stream.
@@ -1302,12 +1433,14 @@ object SongPlayer {
                         connectivityManager = connectivityManager,
                     )
                 } ?: Result.failure(java.io.IOException("timed out"))).fold(
-                    onSuccess = { return it },
+                    onSuccess = { rememberMatch(appContext, query, videoId); return it },
                     onFailure = { Log.w(TAG, "stream failed for $videoId (${it.message}) — trying next candidate for: ${searchTextForPlayback(query)}") },
                 )
             }
             return null
         }
+        // The video that played last time: skips the search and Spotify metadata lookup.
+        savedMatch(appContext, query)?.let { id -> tryIds(listOf(id))?.let { return it } }
         tryIds(resolveVideoCandidates(query).take(3))?.let { return it }
         if (!com.music.spotui.data.preferences.isVideoFallbackEnabled(appContext)) {
             Log.w(TAG, "song candidates exhausted and video fallback disabled for: ${searchTextForPlayback(query)}")
@@ -1426,7 +1559,7 @@ object SongPlayer {
             if (p.currentMediaItemIndex > 0) p.removeMediaItems(0, p.currentMediaItemIndex)
             appCtx?.let { ctx ->
                 scope.launch { resolveStreamUrl(query, ctx, forPlayback = true) } // badge
-                soulseekLookahead(ctx)
+                upgradeToFlac(query, ctx)
             }
             onPreloadedTrackStarted?.invoke(query)
         }
@@ -1599,6 +1732,10 @@ object SongPlayer {
     // swept on an S-curve — like a real DJ mixer. When the blend finishes the secondary player
     // is promoted to primary and the media session is re-bound to it via [onPlayerSwapped].
     private const val CF_LPF_START_HZ = 20000f
+    // Close enough to blend without a flam or a jump (a few audio buffers).
+    private const val ALIGN_TOLERANCE_MS = 25L
+    // Head start for resolving and buffering the next track before its crossfade.
+    private const val CROSSFADE_LEAD_MS = 10_000L
     private const val CF_LPF_END_HZ = 200f
     private const val CF_HPF_START_HZ = 2000f
     private const val CF_HPF_END_HZ = 20f
@@ -1681,7 +1818,11 @@ object SongPlayer {
                         val pos = withContext(Dispatchers.Main) {
                             if (p.isPlaying) p.currentPosition else -1L
                         }
-                        if (pos > 0) com.music.spotui.data.preferences.saveLastPosition(ctx, pos)
+                        if (pos > 0) {
+                            com.music.spotui.data.preferences.saveLastPosition(ctx, pos)
+                            // ~3 s since the last tick (12 × 250 ms), for Wrapped's minutes.
+                            com.music.spotui.data.preferences.addYearListenedMs(ctx, 3_000)
+                        }
                     }
                 }
                 if (isCrossfading) continue
@@ -1696,7 +1837,7 @@ object SongPlayer {
                 val dur = withContext(Dispatchers.Main) { p.duration }
                 val pos = withContext(Dispatchers.Main) { p.currentPosition }
                 if (dur <= 0 || pos < 0) continue
-                if (pos >= dur - crossfadeMs) {
+                if (pos >= dur - crossfadeMs - CROSSFADE_LEAD_MS) {
                     triggerCrossfade(ctx, crossfadeMs)
                 }
             }
@@ -1759,8 +1900,43 @@ object SongPlayer {
         isCrossfading = true
         scope.launch {
             try {
-                val nextUrl = resolveStreamUrl(nextSong.url, ctx, forPlayback = true) ?: run {
-                    isCrossfading = false; return@launch
+                // Not forPlayback: the badge would switch while the old track still plays.
+                val nextUrl = resolveStreamUrl(nextSong.url, ctx) ?: run {
+                    abandonCrossfade(); return@launch
+                }
+                // Buffer the next track silently, then start the blend at the usual point.
+                // Deezer is resolved and decrypted only now (never prefetched), so fading
+                // in straight after prepare() faded the old track out over silence.
+                val sp = withContext(Dispatchers.Main) {
+                    val (sp, sf, sn) = createPlayerWithFilter(ctx, handleAudioFocus = false)
+                    secondaryPlayer = sp
+                    secondaryPlayerFilter = sf
+                    secondaryPlayerNormalizer = sn
+                    sp.setMediaItem(buildMediaItem(
+                        nextUrl, streamMimeType(nextUrl, sourceCache[nextSong.url].orEmpty()),
+                        nextSong.url, nextSong.title, nextSong.singer, nextSong.coverUri,
+                    ))
+                    sp.volume = 0f
+                    sp.prepare()
+                    sp
+                }
+                val readyBy = System.currentTimeMillis() + CROSSFADE_LEAD_MS + configuredMs
+                while (true) {
+                    val (spState, left) = withContext(Dispatchers.Main) {
+                        if (secondaryPlayer !== sp) return@withContext null // cancelled (skip, tap)
+                        val p = player
+                        sp.playbackState to when {
+                            p == null || p.playbackState == Player.STATE_ENDED -> -1L
+                            p.duration > 0 -> p.duration - p.currentPosition
+                            else -> 0L
+                        }
+                    } ?: return@launch
+                    if (spState == Player.STATE_READY && left <= configuredMs) break
+                    if (spState == Player.STATE_IDLE || left < 0 || System.currentTimeMillis() > readyBy) {
+                        Log.w(TAG, "crossfade: next track not ready in time, playing it normally")
+                        abandonCrossfade(); return@launch
+                    }
+                    kotlinx.coroutines.delay(100)
                 }
                 // Effective duration: never longer than the real time left on the outgoing track.
                 val remaining = withContext(Dispatchers.Main) {
@@ -1777,22 +1953,20 @@ object SongPlayer {
                 pendingNextSongIdx = cur + 1
                 // Pre-load metadata so buildMediaItem() tags the secondary player correctly.
                 setNowPlayingMeta(nextSong.title, nextSong.singer, nextSong.coverUri)
-                withContext(Dispatchers.Main) {
-                    val (sp, sf, sn) = createPlayerWithFilter(ctx, handleAudioFocus = false)
-                    secondaryPlayer = sp
-                    secondaryPlayerFilter = sf
-                    secondaryPlayerNormalizer = sn
-                    sp.setMediaItem(buildMediaItem(nextUrl, streamMimeType(nextUrl)))
-                    sp.prepare()
-                    sp.volume = 0f
-                    sp.playWhenReady = true
-                }
+                withContext(Dispatchers.Main) { sp.playWhenReady = true }
                 performCrossfade(effectiveMs, djMode)
             } catch (e: Exception) {
                 Log.e(TAG, "crossfade failed", e)
                 cancelCrossfade()
             }
         }
+    }
+
+    /** Drop a pending crossfade; if the old track ended meanwhile (its ENDED is
+     *  ignored while crossfading), advance the queue the normal way. */
+    private suspend fun abandonCrossfade() = withContext(Dispatchers.Main) {
+        cancelCrossfade()
+        if (player?.playbackState == Player.STATE_ENDED) onTrackEnded?.invoke()
     }
 
     private suspend fun performCrossfade(effectiveMs: Int, djMode: Boolean) {
@@ -1860,6 +2034,9 @@ object SongPlayer {
             // (cover art, canvas, title) and update the playback identity for error recovery.
             pendingNextSong?.let { next ->
                 currentRequest = next.url
+                sourceCache[next.url]?.let { currentSource = it }
+                currentQuality = qualityCache[next.url].orEmpty()
+                appCtx?.let { upgradeToFlac(next.url, it) }
                 boundState?.updateSongState(
                     next.coverUri, next.title, next.singer, true,
                     next.id, pendingNextSongIdx, next.album,

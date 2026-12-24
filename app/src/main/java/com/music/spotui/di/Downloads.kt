@@ -65,6 +65,19 @@ object Downloads {
      * file was written. Falls back gracefully if the server ignores Range (HTTP 200).
      */
     private fun httpDownloadRanged(url: String, tmpFile: java.io.File, query: String): Boolean {
+        if (url.startsWith("file://")) {
+            val path = android.net.Uri.parse(url).path ?: return false
+            val source = java.io.File(path)
+            if (!source.isFile) return false
+            return runCatching {
+                source.inputStream().buffered().use { input ->
+                    tmpFile.outputStream().buffered().use { output -> input.copyTo(output) }
+                }
+                downloadProgress[query] = 100
+                onDownloadsChanged?.invoke()
+                true
+            }.getOrDefault(false)
+        }
         val chunk = 8L * 1024 * 1024 // 8 MB
         var total = -1L
         var position = 0L
@@ -225,28 +238,46 @@ object Downloads {
                 }
             }
         }
-        // Lossless FLAC: SpotiFLAC gated (if verified) + Tidal/community. Saves .flac.
-        if (SongPlayer.losslessStreaming && song.spotifyTrackId.isNotBlank()) {
-            val r = kotlinx.coroutines.withTimeoutOrNull(45_000) {
-                com.music.spotui.lossless.LosslessSource.resolve(
-                    appContext, song.spotifyTrackId,
-                    com.music.spotui.lossless.LosslessSource.TrackInfo(
-                        song.title, song.singer.substringBefore(",").trim(), song.durationMs / 1000,
-                    ),
-                    preferHiRes = SongPlayer.losslessHiRes,
-                )
-            }
-            if (r is com.music.spotui.lossless.LosslessSource.Result.Success) {
+        // Lossless FLAC from Tidal/Qobuz (seconds), sharing playback's cache; Soulseek below.
+        if (dlQuality.lossless && com.music.spotui.data.preferences.isMornyeEnabled(appContext) && song.title.isNotBlank()) {
+            val key = song.spotifyTrackId.ifBlank { song.url.hashCode().toUInt().toString() }
+            val isrc = song.spotifyTrackId.takeIf { it.isNotBlank() }
+                ?.let { id -> runCatching { com.metrolist.spotify.Spotify.track(id).getOrNull()?.isrc }.getOrNull() }.orEmpty()
+            val info = com.music.spotui.lossless.LosslessSource.TrackInfo(
+                song.title, song.singer.substringBefore(",").trim(), song.durationMs / 1000, isrc,
+            )
+            val result = runCatching { com.music.spotui.lossless.MornyeSource.flac(appContext, key, info) }.getOrNull()
+            if (result != null) {
                 val dir = java.io.File(appContext.filesDir, "downloads").apply { mkdirs() }
                 val outFile = java.io.File(dir, "${song.id}.flac")
-                val tmpFile = java.io.File(dir, "${song.id}.flacpart")
-                if (httpDownloadRanged(r.track.url, tmpFile, song.url) && tmpFile.renameTo(outFile)) {
+                if (runCatching { result.file.copyTo(outFile, overwrite = true) }.isSuccess) {
                     com.music.spotui.data.preferences.addDownload(appContext, song, outFile.absolutePath)
-                    Log.d(TAG, "lossless downloaded (${r.track.provider} ${r.track.quality}-bit): ${song.title}")
+                    Log.d(TAG, "lossless downloaded (${result.provider}): ${song.title}")
                     return true
                 }
-                runCatching { tmpFile.delete() }
             }
+        }
+        // Lossless FLAC from Soulseek, sharing playback's cache (same key as SongPlayer.soulseekKey).
+        if (dlQuality.lossless && SongPlayer.soulseekEnabled &&
+            com.music.spotui.data.preferences.isSoulseekEnabled(appContext) &&
+            song.title.isNotBlank() && song.singer.isNotBlank()
+        ) {
+            val key = song.spotifyTrackId.ifBlank { song.url.hashCode().toUInt().toString() }
+            val flac = runCatching {
+                com.music.spotui.soulseek.SoulseekSource.flac(
+                    appContext, key, song.title, song.singer.substringBefore(",").trim(), song.durationMs / 1000,
+                )
+            }.getOrNull()
+            if (flac != null) {
+                val dir = java.io.File(appContext.filesDir, "downloads").apply { mkdirs() }
+                val outFile = java.io.File(dir, "${song.id}.flac")
+                if (runCatching { flac.copyTo(outFile, overwrite = true) }.isSuccess) {
+                    com.music.spotui.data.preferences.addDownload(appContext, song, outFile.absolutePath)
+                    Log.d(TAG, "lossless downloaded (Soulseek): ${song.title}")
+                    return true
+                }
+            }
+            Log.d(TAG, "no Soulseek FLAC, falling back for: ${song.title}")
         }
         // Deezer MP3 (held above) before a YouTube m4a, except MP3 128 at High,
         // which YouTube's Opus beats (#66); that one stays as the last resort.

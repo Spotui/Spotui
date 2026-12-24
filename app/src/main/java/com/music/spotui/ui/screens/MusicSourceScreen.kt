@@ -57,9 +57,9 @@ fun MusicSourceScreen(navController: NavController) {
             ) {
                 if (isYoutubeLoggedIn(context)) {
                     setPrimaryMusicSource(context, MusicSource.YOUTUBE_MUSIC)
-                    navController.navigate("${Routes.SpotiflacVerify.route}?next=home")
+                    finishOnboarding(navController, Routes.MusicSource.route)
                 } else {
-                    navController.navigate("${Routes.YouTubeLogin.route}?next=spotiflac")
+                    navController.navigate("${Routes.YouTubeLogin.route}?next=home")
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -68,7 +68,7 @@ fun MusicSourceScreen(navController: NavController) {
                 subtitle = "Fast exact-track matching. Quality depends on your Deezer plan.",
                 color = Color(0xFFA238FF),
             ) {
-                navController.navigate("${Routes.DeezerLogin.route}?next=spotiflac")
+                navController.navigate("${Routes.DeezerLogin.route}?next=home")
             }
         }
     }

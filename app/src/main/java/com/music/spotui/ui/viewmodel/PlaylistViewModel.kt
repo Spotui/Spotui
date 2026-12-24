@@ -19,6 +19,7 @@ import javax.inject.Inject
 class PlaylistViewModel @Inject constructor(
     private val repository: AppRepository,
     private val currentSongState: CurrentSongState,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
 ) : ViewModel() {
 
     val currentSongPlayingState: State<Boolean> get() = currentSongState.playingState
@@ -61,7 +62,14 @@ class PlaylistViewModel @Inject constructor(
             repository.providePlaylist(playlistId).collect { _playlist.value = it }
         }
         viewModelScope.launch(Dispatchers.IO) {
-            repository.providePlaylistSongs(playlistId).collect { _songs.value = it }
+            repository.providePlaylistSongs(playlistId).collect {
+                _songs.value = it
+                // Match this playlist on YouTube ahead (before liked songs), so tapping a song starts at once.
+                if (it is Response.Success && it.data.isNotEmpty()) {
+                    currentSongState.registerForPlayback(it.data)
+                    com.music.spotui.di.SongPlayer.warmMatches(it.data.map { s -> s.url }, appContext, first = true)
+                }
+            }
         }
     }
 }

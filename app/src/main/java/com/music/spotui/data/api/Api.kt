@@ -35,8 +35,6 @@ import javax.inject.Inject
 class Api @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    private fun stableId(key: String): Int = key.hashCode() and 0x7fffffff
-
     /**
      * Process-level cache for the Home feeds. The Home ViewModel is recreated on
      * every navigation back to Home and would otherwise re-hit the network each
@@ -45,6 +43,30 @@ class Api @Inject constructor(
      */
     companion object HomeCache {
         var account: com.music.spotui.data.entity.AccountModel? = null
+
+        fun stableId(key: String): Int = key.hashCode() and 0x7fffffff
+
+        /** A Spotify track as a Spotui song (Wrapped plays songs with it too). */
+        fun SpotifyTrack.toSongModel(): SongsModel {
+            val singer = artists.joinToString(", ") { it.name }
+            val cover = album?.images?.firstOrNull()?.url ?: ""
+            return SongsModel(
+                // Local files in a playlist have no track id; keyed by name they would all
+                // share one id, which crashed lists keyed by id (#88, #91).
+                id = stableId(if (id.isNotBlank()) "track:$id" else "local:$name|$singer"),
+                title = name.take(128),
+                album = album?.name ?: "",
+                singer = singer,
+                coverUri = cover,
+                // Playback resolves the search text in this key against YouTube, but
+                // keeps the Spotify id in the cache key so same-named tracks do not
+                // reuse each other's stream.
+                url = com.music.spotui.di.SongPlayer.buildSpotifyPlayQuery(id, name, singer),
+                spotifyTrackId = id,
+                explicit = explicit,
+                durationMs = durationMs,
+            )
+        }
 
         /** Sentinel id for the special pinned "Liked Songs" library entry. */
         const val LIKED_SONGS_ID = "liked-songs"

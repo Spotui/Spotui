@@ -1213,6 +1213,59 @@ object Spotify {
 
     // ── Top Artists (REST fallback — no GQL equivalent) ─────────────────
 
+    /**
+     * Top artists and tracks from the web player's own profile query. The public
+     * me/top endpoints answer HTTP 429 for the web-player token most of the time.
+     * [timeRange]: SHORT_TERM, MID_TERM or LONG_TERM. No genres or popularity:
+     * see [artistsByIds] / [tracksByIds].
+     */
+    data class TopContent(
+        val artists: List<SpotifyArtist>,
+        val tracks: List<SpotifyTrack>,
+        /** How many artists / tracks the account played in the period (not just the top). */
+        val artistTotal: Int,
+        val trackTotal: Int,
+    )
+
+    suspend fun userTopContent(
+        timeRange: String,
+        limit: Int = 50,
+    ): Result<TopContent> = runCatching {
+        val input = buildJsonObject {
+            put("offset", 0); put("limit", limit); put("sortBy", "AFFINITY"); put("timeRange", timeRange)
+        }
+        val profile = graphqlPost(
+            "userTopContent",
+            buildJsonObject {
+                put("includeTopArtists", true); put("topArtistsInput", input)
+                put("includeTopTracks", true); put("topTracksInput", input)
+            },
+        ).obj("data")?.obj("me")?.obj("profile")
+        fun items(key: String, type: String) = profile?.obj(key)?.arr("items")
+            ?.mapNotNull { (it as? JsonObject)?.obj("data") }
+            ?.filter { (it.str("__typename") ?: type) == type }
+            .orEmpty()
+        val artists = items("topArtists", "Artist").map(::parseGqlSearchArtist)
+        val tracks = items("topTracks", "Track").map { parseGqlTrack(it) }
+        fun total(key: String, fallback: Int) =
+            profile?.obj(key)?.get("totalCount")?.jsonPrimitive?.intOrNull ?: fallback
+        TopContent(artists, tracks, total("topArtists", artists.size), total("topTracks", tracks.size))
+    }
+
+    /** Full artists (with genres) for up to 50 ids. */
+    suspend fun artistsByIds(ids: List<String>): Result<List<SpotifyArtist>> = runCatching {
+        authenticatedGet<RelatedArtistsResponse>("artists", failFastOn429 = true) {
+            parameter("ids", ids.take(50).joinToString(","))
+        }.artists
+    }
+
+    /** Full tracks (with popularity) for up to 50 ids. */
+    suspend fun tracksByIds(ids: List<String>): Result<List<SpotifyTrack>> = runCatching {
+        authenticatedGet<ArtistTopTracksResponse>("tracks", failFastOn429 = true) {
+            parameter("ids", ids.take(50).joinToString(","))
+        }.tracks
+    }
+
     suspend fun topArtists(
         timeRange: String = "medium_term",
         limit: Int = 50,
@@ -2052,7 +2105,14 @@ object Spotify {
     /** The looping Canvas video URL for a track, or null when it has none. */
     suspend fun canvasUrl(trackId: String): String? {
         val token = accessToken ?: return null
-        return SpotifyCanvas.canvasUrl(trackId, token)
+        if (trackId.isBlank()) return null
+        // The web player's current source; canvaz-cache answers empty for many tracks now.
+        val viaGql = runCatching {
+            graphqlPost("canvas", buildJsonObject { put("trackUri", "spotify:track:$trackId") })
+                .let { it["data"]?.jsonObject?.get("trackUnion")?.jsonObject?.get("canvas") as? JsonObject }
+                ?.get("url")?.jsonPrimitive?.contentOrNull
+        }.onFailure { log("W", "canvas($trackId) GQL failed: ${it.message}") }.getOrNull()
+        return viaGql?.takeIf { it.isNotBlank() } ?: SpotifyCanvas.canvasUrl(trackId, token)
     }
 }
 
